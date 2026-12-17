@@ -84,6 +84,8 @@ flowchart LR
 | `/api/tree` | GET | Owner | Query: `prefix`（可选，空串代表根目录）。循环调用 `BUCKET.list({ prefix, delimiter: "/", cursor })`（最多 5 页 / 5000 项防超时），过滤 `.DS_Store` 与以 `.` 开头的隐藏项，按自然排序返回 `{ prefix, folders, files, truncated }`。 |
 | `/api/file` | GET | Owner | Query: `path`（必填，合法 R2 Key）。完整支持 `Range: bytes=start-end`（返回 `206` + `Content-Range`，非法返回 `416`）；正常返回 `200` + `Accept-Ranges: bytes` + `ETag` + 扩展名兜底 `Content-Type` + `Cache-Control: private, max-age=60`。若为 `.svg` 额外附加 `Content-Security-Policy: sandbox` 防同源脚本执行。 |
 
+[](ryugi:)实现差异：`/api/file` 的 `Content-Security-Policy: sandbox` 除 `.svg` 外也覆盖 `.html/.htm/.xml/.xhtml`，防止同源加载的文件执行脚本读取会话。
+
 ## 5. 前端渲染与核心模块设计 {#1k_NyrNN}
 
 ### 5.1 渲染器注册表（为多格式扩展预留缝隙） {#-8IxjRho}
@@ -127,6 +129,8 @@ flowchart LR
   - **桌面端（≥ 1024px）：**左侧 272px 可折叠目录树（支持面包屑路径、文件夹懒展开、当前文件高亮）+ 中央阅读区 + 右侧 220px 可折叠文章大纲（≥ 1280px 默认展开）。
   - **移动端（< 1024px）：**精简吸顶顶栏（目录按钮 + 文档标题 + 大纲/主题/退出按钮），目录与大纲通过侧滑抽屉打开，所有点击热区 ≥ 44px。
 - **URL 状态同步：**当前打开的文件路径同步到浏览器 URL 查询参数（如 `/?file=docs/rust/ch1.md`），支持刷新保留当前文档与浏览器前进/后退切换历史阅读文档。
+
+[](ryugi:)实现差异：桌面端保留顶栏三档字号，移动端在目录与大纲两个抽屉底部提供同样的「小 / 中 / 大」正文字号切换，保证 <1024px 也有字号入口。
 
 ## 6. 项目目录规划 {#jzM-0kZG}
 
@@ -184,4 +188,32 @@ Phase 1 完成时，将以实际运行结果作为交付依据：
 - [ ] **类型检查与生产构建通过：**`tsc --noEmit` 与 `npm run build` 零报错，确认 Mermaid 已拆分独立异步 chunk。
 - [ ] **本地 Workers + 模拟 R2 端到端实测通过：**注入样例目录后验证登录页登录 -> 展开多级目录 -> 打开含 Frontmatter/公式/Mermaid/相对图片与 HTML 图片的 MD 文档 -> 图片正常加载且 URL 不含任何凭证 -> 点击相对 `.md` 链接无缝跳转 -> `Range` 请求返回 `206` -> 退出后再次请求 API 返回 `401`。
 - [ ] **部署与同步手册完备：**提供开箱即用的 `wrangler r2 bucket create`、`wrangler secret put AUTH_USERNAME` / `AUTH_PASSWORD`、Cloudflare 免费 WAF 登录限流配置建议、`npm run deploy` 与 `rclone sync` 命令清单。
+
+## 9. 实现结论 {#-j1Vq_eb}
+
+[](ryugi:)
+
+Phase 1 已按本文档落地并通过本地 Workers + 模拟 R2 的端到端验证；工作区为 `any-reader/`。常规检查：typecheck 通过、Vitest 77/77 通过、vite build 通过，Mermaid 已拆为独立异步 chunk；运行、部署与同步命令见 `README.md`。
+
+### 与设计文档的差异 {#F36BswEQ}
+
+- **文件沙箱范围扩大：**`/api/file` 对 `.svg` 之外还覆盖 `.html/.htm/.xml/.xhtml`（CSP `sandbox`），阻断同源脚本执行；若将来需要在线渲染 HTML 文件，需要改用独立子域或接受沙箱限制。
+- **移动端字号入口位置：**除桌面顶栏的三档字号外，在手机目录/大纲抽屉底部增加「正文字号 小 / 中 / 大」；若后续希望在手机顶栏直接切换，可再迁移。
+- **Frontmatter 判定更严格：**仅当起始 `---` 与后续 `---` 之间全部是 YAML-ish 行（`key: value`、列表项、注释）且至少一个 key 行时才按 Frontmatter 剥离，避免把以分割线开头的正文吞掉；代价是纯注释块的 Frontmatter 不会被识别。
+- **Vite 插件版本：**`@cloudflare/vite-plugin` 固定 `^1.72.2`（1.x 稳定线）以继续使用 `wrangler.jsonc` / `wrangler deploy`；2.x 需迁移到 `cloudflare.config.ts`，升级时仅改配置不影响业务代码。
+- **Mermaid 源码传输：**`data-mermaid-source` 以 URI 编码存放（DOMPurify 会移除包含箭头的属性值），由渲染层解码后交给 Mermaid；外部代码读取该属性时需先 `decodeURIComponent`。
+
+### 设计文档留白处的落地选择 {#COZYt6eZ}
+
+- 图标使用 `lucide-react`；highlight.js 只注册常用语言子集（JS/TS、Python、Go、Rust、Bash、SQL、JSON、YAML、XML/HTML、CSS、Markdown、Diff）。
+- Typora 裸空格 Markdown 链接通过「仅在代码围栏与行内代码之外，把目的地包进尖括号」预处理兼容，不破坏代码块内的字面文本。
+- 本地样例目录 `seed/` 覆盖两级嵌套目录、Frontmatter、行内/块级 KaTeX、Mermaid、`./` 与 `../` 图片、原始 HTML 图片、中文含空格与 `100%` 文件名、互链与隐藏项；`npm run seed:local` 写入本地模拟 R2。
+- 主题与字号偏好存入 `localStorage`（非敏感），配合 `index.html` 首屏防闪烁脚本与 `data-appearance`/`data-font-size` 属性。
+
+### 实施中踩到的坑 {#7-8vluiw}
+
+- `@cloudflare/vite-plugin` 2.x 拒绝读取 `wrangler.jsonc` 并要求 `cloudflare.config.ts` —— 固定 1.x 解决。
+- markdown-it 无法解析含裸空格与括号的目标地址（如 `../img/图 1 (100%).png`）—— 渲染前用 `preprocessBareLinks` 将目的地包入尖括号。
+- DOMPurify 会丢弃包含 `-->` 的 `data-*` 属性值（Mermaid 源码含箭头）—— 改为 URI 编码存放并在渲染前解码。
+- `wrangler r2 bucket create` 不支持 `--local` —— 本地模拟 R2 由 `wrangler r2 object put --local` 自动创建桶，种子脚本只负责写入。
 
