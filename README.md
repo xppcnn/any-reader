@@ -10,7 +10,9 @@
 - **私有 R2 目录树懒加载**：按层读取，自然排序（`ch2.md` 在 `ch10.md` 前），自动隐藏 `.DS_Store` 与 `.` 开头的隐藏项。
 - **私有 R2 文件代理**：严格路径校验，完整 `HTTP 206 Range` 支持（为 Phase 2 大 PDF 按需加载打底），`ETag` 透传、扩展名兜底 `Content-Type`、`.svg` 附加 `Content-Security-Policy: sandbox`。
 - **高保真 Markdown 阅读**：标准 GFM 相对路径（`./`、`../`，兼容空白/中文/百分号文件名）、YAML Frontmatter、KaTeX 公式、按需加载的 Mermaid 流程图（失败降级显示源码）、highlight.js 代码高亮、代码复制、相对图片与原始 HTML `<img>` 重写、相对 `.md` 互链 SPA 跳转与外链加固、DOMPurify 清洗、TOC 大纲与滚动跟随。
-- **安静克制的双端阅读体验**：暖纸 / 墨夜双主题、三档字号、桌面三栏（目录 + 正文 + 大纲）与移动端抽屉、`?file=` URL 同步与浏览器前进/后退。
+- **书架首页**：登录后默认进入书架，顶层文件夹与根目录 `.md` 各算一本书（文件夹书卡显示直接文档数，单篇书卡显示文件大小）；点书卡直接进入阅读（文件夹默认打开自然排序第一篇，单篇直接打开该文件），面包屑可回到书架；空桶时给出上传引导。
+- **安静克制的双端阅读体验**：暖纸 / 墨夜双主题、三档字号、桌面三栏（目录 + 正文 + 大纲）与移动端目录/大纲抽屉（仅阅读页出现）、`?file=` URL 同步与浏览器前进/后退。
+- **全局设置**：书架与阅读页顶栏同一个设置齿轮入口（桌面右上角弹层 / 手机底部弹层），管理外观（暖纸 / 墨夜）、正文字号、当前账号与退出登录。
 - **格式兜底**：`.txt` / `.json` / `.yaml` / 代码等只读查看；`.pdf` 等暂不支持的格式展示下载卡片。
 
 Phase 2（D1 跨端块级进度、pdf.js、网页上传、PWA）、Phase 3（单目录加密分享）、Phase 4（网页/X 剪藏）不在本期范围，但模块边界已预留。
@@ -193,7 +195,7 @@ any-reader/
 
 ## 验收对照
 
-1. 自动化测试：`npm test` 覆盖登录/错误拒绝/登出清 Cookie、HMAC 验签与过期/篡改/异密钥拒绝、路径穿越与兄弟目录守卫、自然排序、Range 解析、Frontmatter、KaTeX、Mermaid 占位、相对图片/HTML 图片/`.md` 互链重写与 XSS 清洗。
+1. 自动化测试：`npm test` 覆盖登录/错误拒绝/登出清 Cookie、HMAC 验签与过期/篡改/异密钥拒绝、路径穿越与兄弟目录守卫、自然排序、Range 解析、Frontmatter、KaTeX、Mermaid 占位、相对图片/HTML 图片/`.md` 互链重写与 XSS 清洗、书架书卡映射/首篇解析/面包屑（`test/bookshelf.test.ts`）。
 2. 类型检查与构建：`npm run verify`（`tsc --noEmit` + Vitest + `vite build`），构建产物中 Mermaid 为独立异步 chunk。
 3. 本地端到端：`npm run seed:local && npm run verify:local`，真实 Workers 运行时 + 模拟 R2 验证登录、目录树、文件读取、206 Range、SVG CSP 与登出后 `401`。
 4. 部署与同步手册：见上方「部署到 Cloudflare」、「上传本地目录到 R2（内置脚本）」与「同步本地大目录到 R2（rclone）」。

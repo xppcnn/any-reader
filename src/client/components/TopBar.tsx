@@ -1,18 +1,20 @@
-import { ChevronRight, List, LogOut, Menu, Moon, PanelLeft, Sun } from 'lucide-react';
+import { BookOpen, ChevronRight, List, Menu, PanelLeft, Settings } from 'lucide-react';
+import { bookCrumb } from '../bookshelf';
 
 export type FontSize = 'sm' | 'md' | 'lg';
 
 export interface TopBarProps {
+  mode: 'shelf' | 'reader';
   docPath: string | null;
-  theme: 'light' | 'dark';
   fontSize: FontSize;
   tocOpen: boolean;
   onToggleSidebar: () => void;
-  onToggleTheme: () => void;
   onChangeFontSize: (size: FontSize) => void;
   onToggleToc: () => void;
   onOpenDrawer: (mode: 'tree' | 'toc') => void;
-  onLogout: () => void;
+  onOpenSettings: () => void;
+  onOpenShelf: () => void;
+  onOpenBook: (bookName: string) => void;
 }
 
 const FONT_SIZES: Array<{ value: FontSize; label: string }> = [
@@ -22,20 +24,50 @@ const FONT_SIZES: Array<{ value: FontSize; label: string }> = [
 ];
 
 export function TopBar({
+  mode,
   docPath,
-  theme,
   fontSize,
   tocOpen,
   onToggleSidebar,
-  onToggleTheme,
   onChangeFontSize,
   onToggleToc,
   onOpenDrawer,
-  onLogout,
+  onOpenSettings,
+  onOpenShelf,
+  onOpenBook,
 }: TopBarProps) {
-  const parts = docPath ? docPath.split('/') : [];
-  const folders = parts.slice(0, -1);
-  const fileName = parts.at(-1) ?? '';
+  const { bookName, fileName } = bookCrumb(docPath);
+
+  if (mode === 'shelf') {
+    return (
+      <>
+        <header className="topbar topbar-desktop">
+          <div className="topbar-brand">
+            <span className="brand-mark">
+              <BookOpen size={14} aria-hidden="true" />
+            </span>
+            <span className="brand-name">Any Reader</span>
+          </div>
+          <div className="crumbs">
+            <ChevronRight size={13} aria-hidden="true" />
+            <span className="crumb-current">书架</span>
+          </div>
+          <div className="topbar-spacer" />
+          <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
+            <Settings size={17} aria-hidden="true" />
+          </button>
+        </header>
+
+        <header className="topbar-mobile">
+          <span className="m-spacer" aria-hidden="true" />
+          <div className="m-title">书架</div>
+          <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
+            <Settings size={19} aria-hidden="true" />
+          </button>
+        </header>
+      </>
+    );
+  }
 
   return (
     <>
@@ -44,13 +76,19 @@ export function TopBar({
           <PanelLeft size={17} aria-hidden="true" />
         </button>
         <div className="crumbs">
-          {folders.map((folder, index) => (
-            <span key={`${folder}-${index}`} className="crumb-part">
-              <span className="crumb-muted">{folder}</span>
+          <button type="button" className="crumb-link" onClick={onOpenShelf}>
+            书架
+          </button>
+          <ChevronRight size={13} aria-hidden="true" />
+          {bookName ? (
+            <>
+              <button type="button" className="crumb-link" onClick={() => onOpenBook(bookName)}>
+                {bookName}
+              </button>
               <ChevronRight size={13} aria-hidden="true" />
-            </span>
-          ))}
-          <span className="crumb-current">{fileName || 'Any Reader'}</span>
+            </>
+          ) : null}
+          <span className="crumb-current">{fileName}</span>
         </div>
         <div className="topbar-spacer" />
         <div className="seg" role="group" aria-label="正文字号">
@@ -68,15 +106,6 @@ export function TopBar({
         <button
           className="icon-btn"
           type="button"
-          aria-label={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
-          title="切换主题"
-          onClick={onToggleTheme}
-        >
-          {theme === 'light' ? <Moon size={17} aria-hidden="true" /> : <Sun size={17} aria-hidden="true" />}
-        </button>
-        <button
-          className="icon-btn"
-          type="button"
           aria-label="切换大纲"
           aria-pressed={tocOpen}
           title="文章大纲"
@@ -84,10 +113,8 @@ export function TopBar({
         >
           <List size={17} aria-hidden="true" />
         </button>
-        <span className="topbar-divider" />
-        <button className="btn-ghost" type="button" onClick={onLogout}>
-          <LogOut size={15} aria-hidden="true" />
-          退出
+        <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
+          <Settings size={17} aria-hidden="true" />
         </button>
       </header>
 
@@ -98,6 +125,9 @@ export function TopBar({
         <div className="m-title">{fileName || 'Any Reader'}</div>
         <button className="icon-btn" type="button" aria-label="文章大纲" onClick={() => onOpenDrawer('toc')}>
           <List size={19} aria-hidden="true" />
+        </button>
+        <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
+          <Settings size={19} aria-hidden="true" />
         </button>
       </header>
     </>

@@ -1,0 +1,74 @@
+import type { TreeResponse } from '../shared/types';
+
+export interface ShelfBook {
+  kind: 'folder' | 'file';
+  /** Raw entry name (folder name or file name). */
+  name: string;
+  /** Folder path ending with "/" or file key. */
+  path: string;
+  /** Title shown on the book card. */
+  title: string;
+  /** File size in bytes (root single-doc books only). */
+  size?: number;
+}
+
+/** Drops the last extension so `README.md` shows as `README`. */
+export function stripExtension(fileName: string): string {
+  const index = fileName.lastIndexOf('.');
+  if (index <= 0) return fileName;
+  return fileName.slice(0, index);
+}
+
+/** Top-level folders and root files each become one book on the shelf. */
+export function buildShelfBooks(tree: TreeResponse): ShelfBook[] {
+  return [
+    ...tree.folders.map((folder) => ({
+      kind: 'folder' as const,
+      name: folder.name,
+      path: folder.path,
+      title: folder.name,
+    })),
+    ...tree.files.map((file) => ({
+      kind: 'file' as const,
+      name: file.name,
+      path: file.path,
+      title: stripExtension(file.name),
+      size: file.size,
+    })),
+  ];
+}
+
+/** Number of directly contained documents (subfolders are not counted). */
+export function countDirectDocs(tree: TreeResponse): number {
+  return tree.files.length;
+}
+
+export type TreeFetcher = (prefix: string) => Promise<TreeResponse>;
+
+/**
+ * Resolves the document a folder book opens by default: the first file in
+ * natural order, descending into subfolders when a folder has no direct files.
+ */
+export async function resolveFirstDoc(
+  prefix: string,
+  fetchTree: TreeFetcher,
+  depth = 0,
+): Promise<string | null> {
+  if (depth > 8) return null;
+  const tree = await fetchTree(prefix);
+  const firstFile = tree.files[0];
+  if (firstFile) return firstFile.path;
+  for (const folder of tree.folders) {
+    const found = await resolveFirstDoc(folder.path, fetchTree, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function bookCrumb(docPath: string | null): { bookName: string | null; fileName: string } {
+  if (!docPath) return { bookName: null, fileName: '' };
+  const parts = docPath.split('/');
+  const fileName = parts.at(-1) ?? '';
+  return { bookName: parts.length > 1 ? (parts[0] ?? null) : null, fileName };
+}
+

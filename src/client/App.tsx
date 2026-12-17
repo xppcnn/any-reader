@@ -1,9 +1,12 @@
-import { BookOpen, LogOut, Moon, Sun, X } from 'lucide-react';
+import { BookOpen, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { isValidKey } from '../shared/path';
-import { ApiRequestError, fetchFileText, fetchMe, login as apiLogin, logout as apiLogout } from './api';
+import { ApiRequestError, fetchFileText, fetchMe, fetchTree, login as apiLogin, logout as apiLogout } from './api';
+import { resolveFirstDoc } from './bookshelf';
+import { Bookshelf } from './components/Bookshelf';
 import { LoginView } from './components/LoginView';
+import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarTree } from './components/SidebarTree';
 import { TopBar, type FontSize } from './components/TopBar';
 import { TocPanel } from './components/TocPanel';
@@ -40,23 +43,12 @@ function readInitialFontSize(): FontSize {
   return 'md';
 }
 
-function EmptyState() {
-  return (
-    <div className="empty-state">
-      <div className="empty-mark">
-        <BookOpen size={24} aria-hidden="true" />
-      </div>
-      <h2>从左侧目录中选择一篇文档</h2>
-      <p>支持 Markdown、纯文本与代码文件；相对图片和 .md 互链会自动保持可用。</p>
-    </div>
-  );
-}
-
 export default function App() {
   const initial = useMemo(() => parseReaderLocation(window.location.search, window.location.hash), []);
   const [auth, setAuth] = useState<AuthState>('loading');
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const [fontSize, setFontSize] = useState<FontSize>(readInitialFontSize);
+  const [username, setUsername] = useState('owner');
   const [docPath, setDocPath] = useState<string | null>(initial.file);
   const [docHash, setDocHash] = useState<string | null>(initial.hash);
   const [docState, setDocState] = useState<DocState>({ status: 'idle' });
@@ -64,6 +56,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tocOpen, setTocOpen] = useState<boolean>(() => window.innerWidth >= 1280);
   const [drawer, setDrawer] = useState<'tree' | 'toc' | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-appearance', theme);
@@ -87,7 +80,13 @@ export default function App() {
     let cancelled = false;
     fetchMe()
       .then((me) => {
-        if (!cancelled) setAuth(me.authenticated ? 'authenticated' : 'unauthenticated');
+        if (cancelled) return;
+        if (me.authenticated) {
+          setUsername(me.username ?? 'owner');
+          setAuth('authenticated');
+        } else {
+          setAuth('unauthenticated');
+        }
       })
       .catch(() => {
         if (!cancelled) setAuth('unauthenticated');
@@ -103,6 +102,7 @@ export default function App() {
       setDocPath(next.file);
       setDocHash(next.hash);
       setDrawer(null);
+      setSettingsOpen(false);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -114,6 +114,7 @@ export default function App() {
     setDocHash(null);
     setDocState({ status: 'idle' });
     setDrawer(null);
+    setSettingsOpen(false);
   }, []);
 
   useEffect(() => {
@@ -162,18 +163,44 @@ export default function App() {
     if (!isValidKey(path)) return;
     setDocPath(path);
     setDocHash(hash ?? null);
+    setDrawer(null);
+    setSettingsOpen(false);
     window.history.pushState({}, '', buildReaderUrl(path, hash));
   }, []);
 
-  const handleLogin = async (username: string, password: string) => {
-    await apiLogin(username, password);
+  const openShelf = useCallback(() => {
+    setDocPath(null);
+    setDocHash(null);
+    setDocState({ status: 'idle' });
+    setDrawer(null);
+    setSettingsOpen(false);
+    window.history.pushState({}, '', '/');
+  }, []);
+
+  const openBookDefault = useCallback(
+    (bookName: string) => {
+      resolveFirstDoc(`${bookName}/`, fetchTree)
+        .then((path) => {
+          if (path) openDoc(path);
+        })
+        .catch((error: unknown) => {
+          if (error instanceof ApiRequestError && error.status === 401) handleUnauthorized();
+        });
+    },
+    [handleUnauthorized, openDoc],
+  );
+
+  const handleLogin = async (loginUsername: string, password: string) => {
+    await apiLogin(loginUsername, password);
     const me = await fetchMe();
     if (!me.authenticated) {
       throw new Error('登录会话未能保存：请确认通过 HTTPS 或 localhost / 局域网地址访问');
     }
+    setUsername(me.username ?? loginUsername);
     const loc = parseReaderLocation(window.location.search, window.location.hash);
     setDocPath(loc.file);
     setDocHash(loc.hash);
+    setSettingsOpen(false);
     setAuth('authenticated');
   };
 
@@ -198,13 +225,52 @@ export default function App() {
     );
   }
 
-  const kind = docPath ? viewerKindFor(docPath) : null;
+  const settingsPanel = (
+    <SettingsPanel
+      open={settingsOpen}
+      theme={theme}
+      fontSize={fontSize}
+      username={username}
+      onChangeTheme={setTheme}
+      onChangeFontSize={setFontSize}
+      onLogout={() => void handleLogout()}
+      onClose={() => setSettingsOpen(false)}
+    />
+  );
+
+  if (!docPath) {
+    return (
+      <>
+        <div className="app-shell shelf-shell">
+          <div className="main">
+            <TopBar
+              mode="shelf"
+              docPath={null}
+              fontSize={fontSize}
+              tocOpen={tocOpen}
+              onToggleSidebar={() => setSidebarOpen((value) => !value)}
+              onChangeFontSize={setFontSize}
+              onToggleToc={() => setTocOpen((value) => !value)}
+              onOpenDrawer={(mode) => setDrawer(mode)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenShelf={openShelf}
+              onOpenBook={openBookDefault}
+            />
+            <div className="shelf-scroll">
+              <Bookshelf onOpenFile={openDoc} onUnauthorized={handleUnauthorized} />
+            </div>
+          </div>
+        </div>
+        {settingsPanel}
+      </>
+    );
+  }
+
+  const kind = viewerKindFor(docPath);
   const toc = markdownInfo?.rendered.toc ?? [];
 
   let contentNode: ReactNode;
-  if (!docPath) {
-    contentNode = <EmptyState />;
-  } else if (docState.status === 'loading') {
+  if (docState.status === 'loading' || docState.status === 'idle') {
     contentNode = <div className="doc-state">正在加载文档…</div>;
   } else if (docState.status === 'error') {
     contentNode = (
@@ -215,126 +281,100 @@ export default function App() {
         </button>
       </div>
     );
-  } else if (docState.status === 'ready') {
-    if (kind === 'markdown' && markdownInfo) {
-      contentNode = (
-        <MdViewer
-          docPath={docPath}
-          rendered={markdownInfo.rendered}
-          minutes={markdownInfo.minutes}
-          theme={theme}
-          initialHash={docHash ?? undefined}
-          onOpenDoc={openDoc}
-        />
-      );
-    } else if (kind === 'text' && typeof docState.content === 'string') {
-      contentNode = <PlainTextViewer docPath={docPath} content={docState.content} />;
-    } else if (kind === 'unsupported') {
-      contentNode = <UnsupportedViewer docPath={docPath} />;
-    } else {
-      contentNode = <div className="doc-state">正在加载文档…</div>;
-    }
+  } else if (kind === 'markdown' && markdownInfo) {
+    contentNode = (
+      <MdViewer
+        docPath={docPath}
+        rendered={markdownInfo.rendered}
+        minutes={markdownInfo.minutes}
+        theme={theme}
+        initialHash={docHash ?? undefined}
+        onOpenDoc={openDoc}
+      />
+    );
+  } else if (kind === 'text' && typeof docState.content === 'string') {
+    contentNode = <PlainTextViewer docPath={docPath} content={docState.content} />;
+  } else if (kind === 'unsupported') {
+    contentNode = <UnsupportedViewer docPath={docPath} />;
   } else {
-    contentNode = <EmptyState />;
+    contentNode = <div className="doc-state">正在加载文档…</div>;
   }
 
-  const showDesktopToc = Boolean(docPath && kind === 'markdown' && docState.status === 'ready' && tocOpen);
-
-  const fontSeg = (
-    <div className="seg" role="group" aria-label="正文字号">
-      {(['sm', 'md', 'lg'] as FontSize[]).map((value) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={fontSize === value}
-          onClick={() => setFontSize(value)}
-        >
-          {value === 'sm' ? '小' : value === 'md' ? '中' : '大'}
-        </button>
-      ))}
-    </div>
-  );
+  const showDesktopToc = Boolean(kind === 'markdown' && docState.status === 'ready' && tocOpen);
 
   return (
-    <div className="app-shell" data-sidebar={sidebarOpen ? 'open' : 'closed'}>
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <span className="brand-mark">
-            <BookOpen size={14} aria-hidden="true" />
-          </span>
-          <span className="brand-name">Any Reader</span>
-          <span className="brand-spacer" />
-        </div>
-        <div className="sidebar-tree">
-          <SidebarTree
-            activePath={docPath}
-            onSelectFile={(path) => openDoc(path)}
-            onUnauthorized={handleUnauthorized}
+    <>
+      <div className="app-shell" data-sidebar={sidebarOpen ? 'open' : 'closed'}>
+        <aside className="sidebar">
+          <div className="sidebar-brand">
+            <span className="brand-mark">
+              <BookOpen size={14} aria-hidden="true" />
+            </span>
+            <span className="brand-name">Any Reader</span>
+            <span className="brand-spacer" />
+          </div>
+          <div className="sidebar-tree">
+            <SidebarTree
+              activePath={docPath}
+              onSelectFile={(path) => openDoc(path)}
+              onUnauthorized={handleUnauthorized}
+            />
+          </div>
+          <div className="sidebar-note">
+            <span className="dot" />
+            R2 私有桶 · any-reader-files
+          </div>
+        </aside>
+
+        <div className="main">
+          <TopBar
+            mode="reader"
+            docPath={docPath}
+            fontSize={fontSize}
+            tocOpen={tocOpen}
+            onToggleSidebar={() => setSidebarOpen((value) => !value)}
+            onChangeFontSize={setFontSize}
+            onToggleToc={() => setTocOpen((value) => !value)}
+            onOpenDrawer={(mode) => setDrawer(mode)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenShelf={openShelf}
+            onOpenBook={openBookDefault}
           />
+          <div className="article-scroll">{contentNode}</div>
         </div>
-        <div className="sidebar-note">
-          <span className="dot" />
-          R2 私有桶 · any-reader-files
-        </div>
-      </aside>
 
-      <div className="main">
-        <TopBar
-          docPath={docPath}
-          theme={theme}
-          fontSize={fontSize}
-          tocOpen={tocOpen}
-          onToggleSidebar={() => setSidebarOpen((value) => !value)}
-          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-          onChangeFontSize={setFontSize}
-          onToggleToc={() => setTocOpen((value) => !value)}
-          onOpenDrawer={(mode) => setDrawer(mode)}
-          onLogout={handleLogout}
-        />
-        <div className="article-scroll">{contentNode}</div>
-      </div>
+        {showDesktopToc ? <TocPanel toc={toc} onClose={() => setTocOpen(false)} /> : null}
 
-      {showDesktopToc ? <TocPanel toc={toc} onClose={() => setTocOpen(false)} /> : null}
+        {drawer ? (
+          <>
+            <div className="drawer-backdrop" onClick={() => setDrawer(null)} />
+            <aside
+              className="drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label={drawer === 'tree' ? '文档目录' : '文章大纲'}
+            >
+              <div className="drawer-head">
+                {drawer === 'tree' ? (
+                  <>
+                    <span className="brand-mark">
+                      <BookOpen size={14} aria-hidden="true" />
+                    </span>
+                    <span className="brand-name">目录</span>
+                    <span className="brand-spacer" />
+                  </>
+                ) : (
+                  <>
+                    <span className="toc-label">本页大纲</span>
+                    <span className="brand-spacer" />
+                  </>
+                )}
+                <button className="icon-btn" type="button" aria-label="关闭" onClick={() => setDrawer(null)}>
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
 
-      {drawer ? (
-        <>
-          <div className="drawer-backdrop" onClick={() => setDrawer(null)} />
-          <aside
-            className="drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label={drawer === 'tree' ? '文档目录' : '文章大纲'}
-          >
-            <div className="drawer-head">
               {drawer === 'tree' ? (
-                <>
-                  <span className="brand-mark">
-                    <BookOpen size={14} aria-hidden="true" />
-                  </span>
-                  <span className="brand-name">Any Reader</span>
-                  <span className="brand-spacer" />
-                  <button
-                    className="icon-btn"
-                    type="button"
-                    aria-label="切换主题"
-                    onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-                  >
-                    {theme === 'light' ? <Moon size={17} aria-hidden="true" /> : <Sun size={17} aria-hidden="true" />}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span className="toc-label">本页大纲</span>
-                  <span className="brand-spacer" />
-                </>
-              )}
-              <button className="icon-btn" type="button" aria-label="关闭" onClick={() => setDrawer(null)}>
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-
-            {drawer === 'tree' ? (
-              <>
                 <div className="drawer-tree">
                   <SidebarTree
                     activePath={docPath}
@@ -345,34 +385,16 @@ export default function App() {
                     onUnauthorized={handleUnauthorized}
                   />
                 </div>
-                <div className="drawer-appearance">
-                  <span>正文字号</span>
-                  {fontSeg}
-                </div>
-                <div className="drawer-foot">
-                  <span className="drawer-user">
-                    <span className="avatar">O</span>owner
-                  </span>
-                  <button className="btn-ghost" type="button" onClick={handleLogout}>
-                    <LogOut size={15} aria-hidden="true" />
-                    退出
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
+              ) : (
                 <div className="drawer-toc">
                   <TocPanel toc={toc} showHeader={false} onSelect={() => setDrawer(null)} />
                 </div>
-                <div className="drawer-appearance">
-                  <span>正文字号</span>
-                  {fontSeg}
-                </div>
-              </>
-            )}
-          </aside>
-        </>
-      ) : null}
-    </div>
+              )}
+            </aside>
+          </>
+        ) : null}
+      </div>
+      {settingsPanel}
+    </>
   );
 }
