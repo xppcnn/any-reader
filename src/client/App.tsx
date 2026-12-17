@@ -236,6 +236,21 @@ export default function App() {
 
   const showDesktopToc = Boolean(docPath && kind === 'markdown' && docState.status === 'ready' && tocOpen);
 
+  const fontSeg = (
+    <div className="seg" role="group" aria-label="正文字号">
+      {(['sm', 'md', 'lg'] as FontSize[]).map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={fontSize === value}
+          onClick={() => setFontSize(value)}
+        >
+          {value === 'sm' ? '小' : value === 'md' ? '中' : '大'}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="app-shell" data-sidebar={sidebarOpen ? 'open' : 'closed'}>
       <aside className="sidebar">
@@ -326,6 +341,10 @@ export default function App() {
                     onUnauthorized={handleUnauthorized}
                   />
                 </div>
+                <div className="drawer-appearance">
+                  <span>正文字号</span>
+                  {fontSeg}
+                </div>
                 <div className="drawer-foot">
                   <span className="drawer-user">
                     <span className="avatar">O</span>owner
@@ -337,9 +356,15 @@ export default function App() {
                 </div>
               </>
             ) : (
-              <div className="drawer-toc">
-                <TocPanel toc={toc} showHeader={false} onSelect={() => setDrawer(null)} />
-              </div>
+              <>
+                <div className="drawer-toc">
+                  <TocPanel toc={toc} showHeader={false} onSelect={() => setDrawer(null)} />
+                </div>
+                <div className="drawer-appearance">
+                  <span>正文字号</span>
+                  {fontSeg}
+                </div>
+              </>
             )}
           </aside>
         </>

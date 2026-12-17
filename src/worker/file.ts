@@ -1,5 +1,7 @@
 import { contentTypeFor, extensionOf } from '../shared/mime';
 
+const SANDBOXED_EXTENSIONS = new Set(['svg', 'html', 'htm', 'xml', 'xhtml']);
+
 export interface ByteRange {
   start: number;
   end: number;
@@ -50,7 +52,7 @@ export function buildFileResponseHeaders(key: string, etag: string, size: number
   headers.set('ETag', etag);
   headers.set('Cache-Control', 'private, max-age=60');
   headers.set('X-Content-Type-Options', 'nosniff');
-  if (extensionOf(key) === 'svg') headers.set('Content-Security-Policy', 'sandbox');
+  if (SANDBOXED_EXTENSIONS.has(extensionOf(key))) headers.set('Content-Security-Policy', 'sandbox');
   headers.set('Content-Length', String(size));
   return headers;
 }

@@ -64,4 +64,18 @@ describe('parseFrontmatter', () => {
     const result = parseFrontmatter('---\ntags: solo\n---\nbody');
     expect(result.frontmatter?.tags).toEqual(['solo']);
   });
+
+  it('does not swallow document content between two --- lines when it is not YAML-ish metadata', () => {
+    const prose = ['---', '这是一段普通正文。', '---', '继续'].join('\n');
+    expect(parseFrontmatter(prose).frontmatter).toBeNull();
+    expect(parseFrontmatter(prose).body).toBe(prose);
+
+    const headingOnly = ['---', '# 只有标题', '---', '正文'].join('\n');
+    expect(parseFrontmatter(headingOnly).frontmatter).toBeNull();
+    expect(parseFrontmatter(headingOnly).body).toBe(headingOnly);
+
+    const listOnly = ['---', '- item', '---', '正文'].join('\n');
+    expect(parseFrontmatter(listOnly).frontmatter).toBeNull();
+    expect(parseFrontmatter(listOnly).body).toBe(listOnly);
+  });
 });

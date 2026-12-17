@@ -67,6 +67,29 @@ export function parseFrontmatter(markdown: string): FrontmatterParseResult {
   }
   if (closing < 0) return { frontmatter: null, body: markdown };
 
+  // Only treat the block as frontmatter when it looks like YAML metadata;
+  // otherwise a leading thematic break (---) plus a later --- would silently
+  // swallow the prose between them.
+  let keyLineCount = 0;
+  let nonEmptyLineCount = 0;
+  let looksLikeYaml = true;
+  for (let i = 1; i < closing; i += 1) {
+    const line = (lines[i] ?? '').trim();
+    if (!line) continue;
+    nonEmptyLineCount += 1;
+    if (line.startsWith('#')) continue;
+    if (/^-\s+/.test(line)) continue;
+    if (/^([A-Za-z0-9_-]+)\s*:/.test(line)) {
+      keyLineCount += 1;
+      continue;
+    }
+    looksLikeYaml = false;
+    break;
+  }
+  if (!looksLikeYaml || (nonEmptyLineCount > 0 && keyLineCount === 0)) {
+    return { frontmatter: null, body: markdown };
+  }
+
   const data: Record<string, string | string[]> = {};
   let currentKey: string | null = null;
   let currentList: string[] | null = null;

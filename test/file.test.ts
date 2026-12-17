@@ -114,6 +114,28 @@ describe('GET /api/file', () => {
     expect(png.headers.get('content-security-policy')).toBeNull();
   });
 
+  it('sandboxes HTML and XML files so they cannot script the app origin', async () => {
+    const bucket = seed();
+    bucket.put('page.html', '<script>alert(1)</script>');
+    bucket.put('page.htm', '<script>alert(1)</script>');
+    bucket.put('feed.xml', '<root/>');
+    const env = makeEnv(bucket);
+    const cookie = await loginCookie(env);
+    const cases: Array<[string, string]> = [
+      ['page.html', 'text/html; charset=utf-8'],
+      ['page.htm', 'text/html; charset=utf-8'],
+      ['feed.xml', 'application/xml; charset=utf-8'],
+    ];
+    for (const [path, contentType] of cases) {
+      const res = await requestWithCookie(env, cookie, `/api/file?path=${encodeURIComponent(path)}`);
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get('content-type'), path).toBe(contentType);
+      expect(res.headers.get('content-security-policy'), path).toBe('sandbox');
+    }
+    const md = await requestWithCookie(env, cookie, '/api/file?path=docs/hello.md');
+    expect(md.headers.get('content-security-policy')).toBeNull();
+  });
+
   it('falls back to octet-stream for unknown extensions and infers json', async () => {
     const { env, cookie } = await setup();
     const unknown = await requestWithCookie(env, cookie, '/api/file?path=blob.unknown');

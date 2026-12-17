@@ -1297,6 +1297,21 @@ input {
     justify-content: center;
     font: 600 11px/1 var(--font-ui);
   }
+  .drawer-appearance {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--color-border);
+    font: var(--type-small);
+    color: var(--color-text-secondary);
+    flex-shrink: 0;
+  }
+  .drawer-appearance .seg button {
+    height: 32px;
+    padding: 0 12px;
+  }
   .drawer-toc {
     flex: 1;
     min-height: 0;
