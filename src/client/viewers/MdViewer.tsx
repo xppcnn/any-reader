@@ -1,14 +1,14 @@
 import { Calendar, Clock } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { MouseEvent } from 'react';
 import { safeDecode } from '../../shared/path';
-import { estimateReadingMinutes } from '../format';
-import { renderMarkdown } from './md-renderer';
+import type { RenderedMarkdown } from './md-renderer';
 import { renderMermaidBlocks } from './mermaid';
 
 export interface MdViewerProps {
   docPath: string;
-  source: string;
+  rendered: RenderedMarkdown;
+  minutes: number;
   theme: 'light' | 'dark';
   initialHash?: string;
   onOpenDoc: (path: string, hash?: string) => void;
@@ -28,8 +28,7 @@ async function copyCode(button: HTMLButtonElement): Promise<void> {
   }
 }
 
-export function MdViewer({ docPath, source, theme, initialHash, onOpenDoc }: MdViewerProps) {
-  const rendered = useMemo(() => renderMarkdown(source, { docPath }), [source, docPath]);
+export function MdViewer({ docPath, rendered, minutes, theme, initialHash, onOpenDoc }: MdViewerProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -72,7 +71,6 @@ export function MdViewer({ docPath, source, theme, initialHash, onOpenDoc }: MdV
   const frontmatter = rendered.frontmatter;
   const tags = frontmatter?.tags ?? [];
   const showMeta = Boolean(frontmatter && (frontmatter.title || frontmatter.date || tags.length > 0 || frontmatter.description));
-  const minutes = estimateReadingMinutes(source);
 
   return (
     <article className="doc md-viewer">

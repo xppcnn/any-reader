@@ -6,6 +6,22 @@
     <meta name="robots" content="noindex, nofollow" />
     <meta name="color-scheme" content="light dark" />
     <title>Any Reader</title>
+    <script>
+      (function () {
+        var theme = 'light';
+        try {
+          var stored = window.localStorage.getItem('any-reader:theme');
+          if (stored === 'dark' || stored === 'light') theme = stored;
+        } catch (error) {}
+        document.documentElement.setAttribute('data-appearance', theme);
+        var size = 'md';
+        try {
+          var storedSize = window.localStorage.getItem('any-reader:font-size');
+          if (storedSize === 'sm' || storedSize === 'md' || storedSize === 'lg') size = storedSize;
+        } catch (error) {}
+        document.documentElement.setAttribute('data-font-size', size);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
