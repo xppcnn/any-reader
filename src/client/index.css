@@ -1,0 +1,26 @@
+@import 'tailwindcss';
+
+:root,
+[data-appearance='light'] {
+  color-scheme: light;
+  --color-bg: #faf9f5;
+  --color-text: #1f1f1d;
+}
+
+[data-appearance='dark'] {
+  color-scheme: dark;
+  --color-bg: #141517;
+  --color-text: #e4e2dc;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+}

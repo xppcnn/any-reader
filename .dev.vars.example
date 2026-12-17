@@ -1,0 +1,5 @@
+# Local development credentials (copy to .dev.vars, never commit .dev.vars)
+AUTH_USERNAME=owner
+AUTH_PASSWORD=change-me-to-a-strong-password
+# Optional: separate HMAC signing secret; derived from credentials when omitted
+# SESSION_SECRET=generate-a-long-random-string
