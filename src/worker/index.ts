@@ -10,7 +10,8 @@ import {
   verifyCredentials,
 } from './auth';
 import { listTree } from './tree';
-import { isValidPrefix } from '../shared/path';
+import { buildFileResponseHeaders, parseRangeHeader } from './file';
+import { isValidKey, isValidPrefix } from '../shared/path';
 import './env';
 
 export const app = new Hono<{ Bindings: Env }>();
@@ -54,6 +55,41 @@ app.get('/api/tree', requireOwner, async (c) => {
   if (!isValidPrefix(prefix)) return c.json({ error: '非法目录前缀' }, 400);
   const tree = await listTree(c.env.BUCKET, prefix);
   return c.json(tree);
+});
+
+app.get('/api/file', requireOwner, async (c) => {
+  const key = c.req.query('path') ?? '';
+  if (!isValidKey(key)) return c.json({ error: '非法文件路径' }, 400);
+
+  const head = await c.env.BUCKET.head(key);
+  if (!head) return c.json({ error: '文件不存在' }, 404);
+
+  const etag = head.httpEtag || head.etag;
+  const rangeResult = parseRangeHeader(c.req.header('range'), head.size);
+
+  if (rangeResult.kind === 'invalid') {
+    return new Response(JSON.stringify({ error: '请求范围无效' }), {
+      status: 416,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Range': `bytes */${head.size}`,
+      },
+    });
+  }
+
+  if (rangeResult.kind === 'none') {
+    const object = await c.env.BUCKET.get(key);
+    if (!object) return c.json({ error: '文件不存在' }, 404);
+    const headers = buildFileResponseHeaders(key, etag, head.size);
+    return new Response(object.body, { status: 200, headers });
+  }
+
+  const { range } = rangeResult;
+  const object = await c.env.BUCKET.get(key, { range: { offset: range.offset, length: range.length } });
+  if (!object) return c.json({ error: '文件不存在' }, 404);
+  const headers = buildFileResponseHeaders(key, etag, range.length);
+  headers.set('Content-Range', `bytes ${range.start}-${range.end}/${head.size}`);
+  return new Response(object.body, { status: 206, headers });
 });
 
 app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404));
