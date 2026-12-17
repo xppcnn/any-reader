@@ -1,14 +1,16 @@
 import { app } from '../../src/worker/index';
+import { FakeD1 } from './fake-d1';
 import { FakeR2Bucket } from './fake-r2';
 
 export const TEST_USERNAME = 'owner';
 export const TEST_PASSWORD = 'test-password-123';
 
-export function makeEnv(bucket?: FakeR2Bucket): Env {
+export function makeEnv(bucket?: FakeR2Bucket, db?: FakeD1): Env {
   return {
     AUTH_USERNAME: TEST_USERNAME,
     AUTH_PASSWORD: TEST_PASSWORD,
     BUCKET: (bucket ?? new FakeR2Bucket()) as unknown as R2Bucket,
+    DB: (db ?? new FakeD1()) as unknown as D1Database,
   } as unknown as Env;
 }
 

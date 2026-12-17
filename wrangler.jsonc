@@ -7,6 +7,14 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "any-reader-db",
+      "database_id": "710df33c-a2f4-42ff-a6ac-3873473a11fe",
+      "migrations_dir": "migrations"
+    }
+  ],
   "r2_buckets": [
     {
       "binding": "BUCKET",

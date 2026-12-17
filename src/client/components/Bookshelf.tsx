@@ -1,9 +1,16 @@
-import { BookOpen, ChevronRight, FileText, Library } from 'lucide-react';
+import { BookOpen, ChevronRight, FileText, Library, Upload } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { TreeResponse } from '../../shared/types';
-import { ApiRequestError, fetchTree } from '../api';
+import type { ProgressEntry, TreeResponse } from '../../shared/types';
+import { ApiRequestError, fetchAllProgress, fetchTree } from '../api';
 import { buildShelfBooks, countDirectDocs, resolveFirstDoc, type ShelfBook } from '../bookshelf';
 import { formatFileSize } from '../format';
+import { UploadDialog } from './UploadDialog';
+import {
+  folderMetaLabel,
+  folderProgress,
+  selectResumeDoc,
+  singleMetaLabel,
+} from '../progress';
 
 export interface BookshelfProps {
   onOpenFile: (path: string) => void;
@@ -31,8 +38,10 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
   const [state, setState] = useState<ShelfState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
   const [counts, setCounts] = useState<Record<string, FolderCount>>({});
+  const [entries, setEntries] = useState<ProgressEntry[]>([]);
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,6 +59,25 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
           return;
         }
         setState({ status: 'error', message: errorMessage(error, '书架加载失败') });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadToken, onUnauthorized]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAllProgress()
+      .then((response) => {
+        if (!cancelled) setEntries(response.entries);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        if (error instanceof ApiRequestError && error.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        setEntries([]);
       });
     return () => {
       cancelled = true;
@@ -91,8 +119,13 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
         onOpenFile(book.path);
         return;
       }
-      setOpening(book.path);
       setOpenError(null);
+      const resumePath = selectResumeDoc(entries, book.path);
+      if (resumePath) {
+        onOpenFile(resumePath);
+        return;
+      }
+      setOpening(book.path);
       try {
         const docPath = await resolveFirstDoc(book.path, fetchTree);
         if (!docPath) {
@@ -110,10 +143,11 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
         setOpening(null);
       }
     },
-    [onOpenFile, onUnauthorized],
+    [entries, onOpenFile, onUnauthorized],
   );
 
   const books = state.status === 'ready' ? buildShelfBooks(state.tree) : [];
+  const now = Date.now();
 
   return (
     <div className="shelf-wrap">
@@ -143,6 +177,10 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
               <h1 className="shelf-title">书架</h1>
               <p className="shelf-sub">还没有上传任何内容</p>
             </div>
+            <button className="btn-ghost shelf-upload-btn" type="button" onClick={() => setUploadOpen(true)}>
+              <Upload size={15} aria-hidden="true" />
+              上传
+            </button>
           </div>
           <div className="shelf-empty">
             <span className="empty-icon">
@@ -167,6 +205,10 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
                 <span className="shelf-sub-extra"> · 来自 R2 私有桶 any-reader-files</span>
               </p>
             </div>
+            <button className="btn-ghost shelf-upload-btn" type="button" onClick={() => setUploadOpen(true)}>
+              <Upload size={15} aria-hidden="true" />
+              上传
+            </button>
           </div>
 
           {openError ? (
@@ -206,8 +248,15 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
                       <span className="book-meta">
                         <FileText size={13} aria-hidden="true" />
                         {book.kind === 'folder'
-                          ? countLabel(counts[book.path])
-                          : `单篇文档${typeof book.size === 'number' ? ` · ${formatFileSize(book.size)}` : ''}`}
+                          ? folderMetaLabel(
+                              folderProgress(entries, book.path, 0, now),
+                              typeof counts[book.path] === 'number' ? (counts[book.path] as number) : 0,
+                              now,
+                            ) ?? countLabel(counts[book.path])
+                          : singleMetaLabel(
+                              entries.find((entry) => entry.path === book.path),
+                              typeof book.size === 'number' ? formatFileSize(book.size) : '—',
+                            )}
                       </span>
                     </span>
                   </button>
@@ -217,6 +266,13 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
           </section>
         </>
       ) : null}
+
+      <UploadDialog
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        onUploaded={() => setReloadToken((value) => value + 1)}
+        onUnauthorized={onUnauthorized}
+      />
     </div>
   );
 }

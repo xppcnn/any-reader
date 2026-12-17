@@ -21,13 +21,30 @@ export class FakeR2Bucket {
   getCalls = 0;
   headCalls = 0;
 
-  put(key: string, data: string | Uint8Array, options: FakePutOptions = {}): void {
-    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  private storeBytes(key: string, bytes: Uint8Array, options: FakePutOptions = {}): void {
     this.store.set(key, {
       data: bytes,
       etag: options.etag ?? `"etag-${bytes.length.toString(16)}-${key.length.toString(16)}"`,
       uploaded: options.uploaded ?? new Date('2026-03-01T00:00:00.000Z'),
     });
+  }
+
+  put(key: string, data: string | Uint8Array | ReadableStream, options: FakePutOptions = {}): unknown {
+    if (data instanceof ReadableStream) {
+      return (async () => {
+        const bytes = new Uint8Array(await new Response(data).arrayBuffer());
+        this.storeBytes(key, bytes, options);
+        return this.meta(key, this.store.get(key)!);
+      })();
+    }
+    const bytes =
+      typeof data === 'string'
+        ? new TextEncoder().encode(data)
+        : data instanceof Uint8Array
+          ? data
+          : new Uint8Array(data as unknown as ArrayBuffer);
+    this.storeBytes(key, bytes, options);
+    return this.meta(key, this.store.get(key)!);
   }
 
   private meta(key: string, obj: StoredObject): Record<string, unknown> {

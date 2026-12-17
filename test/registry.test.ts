@@ -28,8 +28,9 @@ describe('viewerKindFor', () => {
     }
   });
 
-  it('treats pdf, images, epubs and unknown types as unsupported', () => {
-    for (const path of ['paper.pdf', 'img/a.png', 'book.epub', 'archive.zip', 'README']) {
+  it('routes pdf to its viewer and keeps binary types unsupported', () => {
+    expect(viewerKindFor('paper.pdf')).toBe('pdf');
+    for (const path of ['img/a.png', 'book.epub', 'archive.zip', 'README']) {
       expect(viewerKindFor(path), path).toBe('unsupported');
     }
     expect(isPdfPath('paper.pdf')).toBe(true);

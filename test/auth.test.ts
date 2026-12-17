@@ -113,7 +113,8 @@ describe('session verification', () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const good = await signSession(nowSec + 60, config);
     expect(await verifySession(good, config)).toBe(true);
-    const tampered = good.slice(0, -1) + (good.endsWith('A') ? 'B' : 'A');
+    const mid = Math.floor(good.length / 2);
+    const tampered = good.slice(0, mid) + (good[mid] === 'A' ? 'B' : 'A') + good.slice(mid + 1);
     expect(await verifySession(tampered, config)).toBe(false);
     const expired = await signSession(nowSec - 1, config);
     expect(await verifySession(expired, config)).toBe(false);

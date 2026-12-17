@@ -11,6 +11,8 @@ import {
 } from './auth';
 import { listTree } from './tree';
 import { buildFileResponseHeaders, parseRangeHeader } from './file';
+import { deleteProgress, getProgress, listProgress, putProgress, validateProgressInput } from './progress';
+import { handleUpload } from './upload';
 import { isValidKey, isValidPrefix } from '../shared/path';
 import './env';
 
@@ -90,6 +92,53 @@ app.get('/api/file', requireOwner, async (c) => {
   const headers = buildFileResponseHeaders(key, etag, range.length);
   headers.set('Content-Range', `bytes ${range.start}-${range.end}/${head.size}`);
   return new Response(object.body, { status: 206, headers });
+});
+
+app.on('HEAD', '/api/file', requireOwner, async (c) => {
+  const key = c.req.query('path') ?? '';
+  if (!isValidKey(key)) return c.json({ error: '非法文件路径' }, 400);
+  const head = await c.env.BUCKET.head(key);
+  if (!head) return c.json({ error: '文件不存在' }, 404);
+  const etag = head.httpEtag || head.etag;
+  const headers = buildFileResponseHeaders(key, etag, head.size);
+  return new Response(null, { status: 200, headers });
+});
+
+app.put('/api/upload', requireOwner, async (c) => {
+  const key = c.req.query('path') ?? '';
+  const result = await handleUpload(c.env, key, c.req.raw);
+  return c.json(result.body, result.status as 200);
+});
+
+app.get('/api/progress', requireOwner, async (c) => {
+  const path = c.req.query('path');
+  if (path !== undefined) {
+    if (!isValidKey(path)) return c.json({ error: '非法文件路径' }, 400);
+    const progress = await getProgress(c.env, path);
+    return c.json({ progress });
+  }
+  const entries = await listProgress(c.env, c.req.query('limit'));
+  return c.json({ entries });
+});
+
+app.put('/api/progress', requireOwner, async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: '请求体格式错误' }, 400);
+  }
+  const parsed = validateProgressInput(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const result = await putProgress(c.env, parsed.value);
+  return c.json(result);
+});
+
+app.delete('/api/progress', requireOwner, async (c) => {
+  const path = c.req.query('path') ?? '';
+  if (!isValidKey(path)) return c.json({ error: '非法文件路径' }, 400);
+  await deleteProgress(c.env, path);
+  return c.json({ ok: true });
 });
 
 app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404));

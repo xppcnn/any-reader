@@ -36,3 +36,45 @@ export interface LogoutResponse {
 export interface ApiError {
   error: string;
 }
+
+export type ProgressKind = 'markdown' | 'text' | 'pdf';
+
+export interface ProgressEntry {
+  path: string;
+  kind: ProgressKind;
+  anchor: string;
+  index: number;
+  fraction: number;
+  total: number;
+  updatedAt: number;
+  device: string;
+}
+
+export interface ProgressGetResponse {
+  progress: ProgressEntry | null;
+}
+
+export interface ProgressListResponse {
+  entries: ProgressEntry[];
+}
+
+export interface ProgressPutRequest {
+  path: string;
+  kind: ProgressKind;
+  anchor: string;
+  index: number;
+  fraction: number;
+  total: number;
+  device?: string;
+}
+
+export interface ProgressPutResponse {
+  ok: true;
+  updatedAt: number;
+}
+
+export interface UploadResponse {
+  ok: true;
+  path: string;
+  size: number;
+}

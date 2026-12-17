@@ -10,6 +10,18 @@ export class ApiRequestError extends Error {
   }
 }
 
+async function request(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new ApiRequestError('当前离线，联网后可继续阅读', 0);
+    }
+    if (error instanceof ApiRequestError) throw error;
+    throw new ApiRequestError('网络错误，请检查连接后重试', 0);
+  }
+}
+
 async function readErrorMessage(res: Response): Promise<string> {
   try {
     const data = (await res.json()) as Partial<ApiError>;
@@ -21,13 +33,13 @@ async function readErrorMessage(res: Response): Promise<string> {
 }
 
 export async function fetchMe(): Promise<MeResponse> {
-  const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+  const res = await request('/api/auth/me', { credentials: 'same-origin' });
   if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
   return (await res.json()) as MeResponse;
 }
 
 export async function login(username: string, password: string): Promise<LoginResponse> {
-  const res = await fetch('/api/auth/login', {
+  const res = await request('/api/auth/login', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
@@ -38,18 +50,104 @@ export async function login(username: string, password: string): Promise<LoginRe
 }
 
 export async function logout(): Promise<void> {
-  await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  await request('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
 }
 
 export async function fetchTree(prefix: string): Promise<TreeResponse> {
   const query = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
-  const res = await fetch(`/api/tree${query}`, { credentials: 'same-origin' });
+  const res = await request(`/api/tree${query}`, { credentials: 'same-origin' });
   if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
   return (await res.json()) as TreeResponse;
 }
 
 export async function fetchFileText(path: string): Promise<string> {
-  const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
+  const res = await request(`/api/file?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
   if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
   return res.text();
+}
+
+import type {
+  ProgressGetResponse,
+  ProgressListResponse,
+  ProgressPutRequest,
+  ProgressPutResponse,
+  UploadResponse,
+} from '../shared/types';
+
+export async function fetchProgress(path: string): Promise<ProgressGetResponse> {
+  const res = await request(`/api/progress?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return (await res.json()) as ProgressGetResponse;
+}
+
+export async function fetchAllProgress(): Promise<ProgressListResponse> {
+  const res = await request('/api/progress', { credentials: 'same-origin' });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return (await res.json()) as ProgressListResponse;
+}
+
+export async function saveProgress(
+  body: ProgressPutRequest,
+  options: { keepalive?: boolean } = {},
+): Promise<ProgressPutResponse> {
+  const res = await request('/api/progress', {
+    method: 'PUT',
+    credentials: 'same-origin',
+    keepalive: options.keepalive,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return (await res.json()) as ProgressPutResponse;
+}
+
+export async function deleteProgress(path: string): Promise<void> {
+  const res = await request(`/api/progress?path=${encodeURIComponent(path)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+}
+
+export function uploadFile(
+  path: string,
+  file: Blob,
+  options: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
+): Promise<UploadResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', `/api/upload?path=${encodeURIComponent(path)}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) options.onProgress?.(event.loaded, event.total);
+    };
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data as UploadResponse);
+      } else {
+        const message =
+          data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
+            ? (data as { error: string }).error
+            : `上传失败（${xhr.status}）`;
+        reject(new ApiRequestError(message, xhr.status));
+      }
+    };
+    xhr.onerror = () => reject(new ApiRequestError('网络错误，上传失败', 0));
+    xhr.onabort = () => reject(new ApiRequestError('已取消', 0));
+    if (options.signal) {
+      if (options.signal.aborted) {
+        reject(new ApiRequestError('已取消', 0));
+        return;
+      }
+      options.signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    }
+    xhr.send(file);
+  });
 }

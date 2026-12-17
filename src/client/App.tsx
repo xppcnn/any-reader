@@ -1,8 +1,8 @@
 import { BookOpen, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { isValidKey } from '../shared/path';
-import { ApiRequestError, fetchFileText, fetchMe, fetchTree, login as apiLogin, logout as apiLogout } from './api';
+import { ApiRequestError, fetchAllProgress, fetchFileText, fetchMe, fetchTree, login as apiLogin, logout as apiLogout } from './api';
 import { resolveFirstDoc } from './bookshelf';
 import { Bookshelf } from './components/Bookshelf';
 import { LoginView } from './components/LoginView';
@@ -13,10 +13,16 @@ import { TocPanel } from './components/TocPanel';
 import { estimateReadingMinutes } from './format';
 import { buildReaderUrl, parseReaderLocation } from './url';
 import { MdViewer } from './viewers/MdViewer';
+import { PdfNavPanel } from './components/PdfNavPanel';
 import { PlainTextViewer } from './viewers/PlainTextViewer';
 import { UnsupportedViewer } from './viewers/UnsupportedViewer';
 import { renderMarkdown, type RenderedMarkdown } from './viewers/md-renderer';
+import { selectResumeDoc } from './progress';
+import { useReadingProgress } from './useReadingProgress';
 import { viewerKindFor } from './viewers/registry';
+import type { PdfController } from './viewers/PdfViewer';
+
+const PdfViewer = lazy(() => import('./viewers/PdfViewer'));
 
 const THEME_KEY = 'any-reader:theme';
 const FONT_KEY = 'any-reader:font-size';
@@ -57,6 +63,15 @@ export default function App() {
   const [tocOpen, setTocOpen] = useState<boolean>(() => window.innerWidth >= 1280);
   const [drawer, setDrawer] = useState<'tree' | 'toc' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pdfInfo, setPdfInfo] = useState<{ total: number; current: number }>({ total: 0, current: 1 });
+  const [pdfReady, setPdfReady] = useState(false);
+  const pdfControllerRef = useRef<PdfController | null>(null);
+
+  useEffect(() => {
+    setPdfReady(false);
+    setPdfInfo({ total: 0, current: 1 });
+    pdfControllerRef.current = null;
+  }, [docPath]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-appearance', theme);
@@ -124,7 +139,7 @@ export default function App() {
       return;
     }
     const kind = viewerKindFor(docPath);
-    if (kind === 'unsupported') {
+    if (kind === 'unsupported' || kind === 'pdf') {
       setDocState({ status: 'ready', content: null });
       return;
     }
@@ -179,8 +194,15 @@ export default function App() {
 
   const openBookDefault = useCallback(
     (bookName: string) => {
-      resolveFirstDoc(`${bookName}/`, fetchTree)
-        .then((path) => {
+      const prefix = `${bookName}/`;
+      fetchAllProgress()
+        .then(async ({ entries }) => {
+          const resumePath = selectResumeDoc(entries, prefix);
+          if (resumePath) {
+            openDoc(resumePath);
+            return;
+          }
+          const path = await resolveFirstDoc(prefix, fetchTree);
           if (path) openDoc(path);
         })
         .catch((error: unknown) => {
@@ -214,6 +236,23 @@ export default function App() {
     setTocOpen(window.innerWidth >= 1280);
     window.history.replaceState({}, '', '/');
   };
+
+  const handlePdfReady = useCallback(() => setPdfReady(true), []);
+  const handlePdfController = useCallback((controller: PdfController | null) => {
+    pdfControllerRef.current = controller;
+  }, []);
+
+  const docKind = docPath ? viewerKindFor(docPath) : null;
+  const { restoredNotice, dismissNotice, resetToTop } = useReadingProgress({
+    docPath: auth === 'authenticated' ? docPath : null,
+    kind: docKind,
+    ready:
+      auth === 'authenticated' &&
+      docState.status === 'ready' &&
+      (docKind !== 'pdf' || pdfReady),
+    hasHash: Boolean(docHash),
+    onUnauthorized: handleUnauthorized,
+  });
 
   if (auth === 'loading') {
     return <div className="boot-screen">正在验证登录状态…</div>;
@@ -266,7 +305,7 @@ export default function App() {
     );
   }
 
-  const kind = viewerKindFor(docPath);
+  const kind = docKind;
   const toc = markdownInfo?.rendered.toc ?? [];
 
   let contentNode: ReactNode;
@@ -292,6 +331,17 @@ export default function App() {
         onOpenDoc={openDoc}
       />
     );
+  } else if (kind === 'pdf') {
+    contentNode = (
+      <Suspense fallback={<div className="doc-state">正在加载 PDF 阅读器…</div>}>
+        <PdfViewer
+          docPath={docPath}
+          onReady={handlePdfReady}
+          onInfo={setPdfInfo}
+          onController={handlePdfController}
+        />
+      </Suspense>
+    );
   } else if (kind === 'text' && typeof docState.content === 'string') {
     contentNode = <PlainTextViewer docPath={docPath} content={docState.content} />;
   } else if (kind === 'unsupported') {
@@ -300,7 +350,7 @@ export default function App() {
     contentNode = <div className="doc-state">正在加载文档…</div>;
   }
 
-  const showDesktopToc = Boolean(kind === 'markdown' && docState.status === 'ready' && tocOpen);
+  const showDesktopToc = Boolean(docState.status === 'ready' && tocOpen && (kind === 'markdown' || kind === 'pdf'));
 
   return (
     <>
@@ -340,10 +390,32 @@ export default function App() {
             onOpenShelf={openShelf}
             onOpenBook={openBookDefault}
           />
+          {restoredNotice ? (
+            <div className="restore-toast" role="status">
+              <span>已恢复到上次阅读位置</span>
+              <button type="button" className="restore-toast-action" onClick={resetToTop}>
+                回到顶部
+              </button>
+              <button type="button" className="icon-btn restore-toast-close" aria-label="关闭提示" onClick={dismissNotice}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
           <div className="article-scroll">{contentNode}</div>
         </div>
 
-        {showDesktopToc ? <TocPanel toc={toc} onClose={() => setTocOpen(false)} /> : null}
+        {showDesktopToc ? (
+          kind === 'pdf' ? (
+            <PdfNavPanel
+              total={pdfInfo.total}
+              current={pdfInfo.current}
+              onSelect={(page) => pdfControllerRef.current?.gotoPage(page)}
+              onClose={() => setTocOpen(false)}
+            />
+          ) : (
+            <TocPanel toc={toc} onClose={() => setTocOpen(false)} />
+          )
+        ) : null}
 
         {drawer ? (
           <>
@@ -365,7 +437,7 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <span className="toc-label">本页大纲</span>
+                    <span className="toc-label">{kind === 'pdf' ? '页导航' : '本页大纲'}</span>
                     <span className="brand-spacer" />
                   </>
                 )}
@@ -387,7 +459,19 @@ export default function App() {
                 </div>
               ) : (
                 <div className="drawer-toc">
-                  <TocPanel toc={toc} showHeader={false} onSelect={() => setDrawer(null)} />
+                  {kind === 'pdf' ? (
+                    <PdfNavPanel
+                      total={pdfInfo.total}
+                      current={pdfInfo.current}
+                      showHeader={false}
+                      onSelect={(page) => {
+                        pdfControllerRef.current?.gotoPage(page);
+                        setDrawer(null);
+                      }}
+                    />
+                  ) : (
+                    <TocPanel toc={toc} showHeader={false} onSelect={() => setDrawer(null)} />
+                  )}
                 </div>
               )}
             </aside>

@@ -4,9 +4,14 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "pdf:assets": "node scripts/copy-pdf-assets.mjs",
+    "icons": "node scripts/generate-icons.mjs",
+    "predev": "npm run pdf:assets",
     "dev": "vite",
     "dev:lan": "vite --host 0.0.0.0",
+    "prebuild": "npm run pdf:assets",
     "build": "tsc --noEmit && vite build",
+    "postbuild": "node scripts/generate-sw.mjs",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler deploy",
     "typecheck": "tsc --noEmit",
@@ -16,6 +21,8 @@
     "seed:local": "node scripts/seed-local-r2.mjs",
     "upload:r2": "node scripts/upload-to-r2.mjs",
     "verify:local": "node scripts/verify-local.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply any-reader-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply any-reader-db --remote",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
@@ -28,6 +35,7 @@
     "markdown-it-anchor": "^10.1.0",
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "^11.17.2",
+    "pdfjs-dist": "^5.7.284",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

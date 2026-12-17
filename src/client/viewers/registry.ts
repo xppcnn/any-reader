@@ -1,6 +1,6 @@
 import { extensionOf } from '../../shared/mime';
 
-export type ViewerKind = 'markdown' | 'text' | 'unsupported';
+export type ViewerKind = 'markdown' | 'text' | 'pdf' | 'unsupported';
 
 const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown', 'mdx']);
 
@@ -59,6 +59,7 @@ export function viewerKindFor(path: string): ViewerKind {
   const extension = extensionOf(path);
   if (MARKDOWN_EXTENSIONS.has(extension)) return 'markdown';
   if (TEXT_EXTENSIONS.has(extension)) return 'text';
+  if (extension === 'pdf') return 'pdf';
   return 'unsupported';
 }
 

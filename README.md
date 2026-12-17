@@ -4,7 +4,7 @@
 
 设计依据：`docs/phase1-design.md`（已确认的 Phase 1 设计文档）。
 
-## 功能范围（Phase 1）
+## 功能范围（Phase 1 + Phase 2）
 
 - **内置单账号登录页**：用户名 / 密码由环境变量或 Secret 提供，登录成功后签发 `HttpOnly; SameSite=Strict; Secure`（本地 HTTP 除外）的 HMAC-SHA256 签名 Cookie，7 天有效；退出即刻清除。
 - **私有 R2 目录树懒加载**：按层读取，自然排序（`ch2.md` 在 `ch10.md` 前），自动隐藏 `.DS_Store` 与 `.` 开头的隐藏项。
@@ -13,15 +13,20 @@
 - **书架首页**：登录后默认进入书架，顶层文件夹与根目录 `.md` 各算一本书（文件夹书卡显示直接文档数，单篇书卡显示文件大小）；点书卡直接进入阅读（文件夹默认打开自然排序第一篇，单篇直接打开该文件），面包屑可回到书架；空桶时给出上传引导。
 - **安静克制的双端阅读体验**：暖纸 / 墨夜双主题、三档字号、桌面三栏（目录 + 正文 + 大纲）与移动端目录/大纲抽屉（仅阅读页出现）、`?file=` URL 同步与浏览器前进/后退。
 - **全局设置**：书架与阅读页顶栏同一个设置齿轮入口（桌面右上角弹层 / 手机底部弹层），管理外观（暖纸 / 墨夜）、正文字号、当前账号与退出登录。
-- **格式兜底**：`.txt` / `.json` / `.yaml` / 代码等只读查看；`.pdf` 等暂不支持的格式展示下载卡片。
+- **跨端阅读进度（Phase 2）**：D1 表 `reading_progress` 以「块级锚点 + 块内比例」记录阅读位置（Markdown 按正文顶层块、纯文本按滚动比例、PDF 按页码 + 页内比例），最后写入为准；打开文档自动恢复并提示「已恢复到上次阅读位置 / 回到顶部」；书架书卡显示「已读 X / Y 篇 · 上次 …」或「单篇文档 · 已读 35% / 第 3 / 12 页」，点书卡直接续读该书最近阅读的一篇。
+- **PDF 在线阅读（Phase 2）**：pdf.js（`pdfjs-dist`）自托管 worker / cmaps / 字体 / wasm，连续滚动 + 视口虚拟化（仅渲染视口 ±800px 内的页），适宽 / 缩放 / 页码跳转 / 下载，桌面右侧与手机抽屉提供页导航；走既有 `/api/file` 的 206 Range 与 Cookie 鉴权。
+- **PWA（Phase 2，仅应用壳）**：`manifest.webmanifest` + 图标 + Service Worker 预缓存应用壳（HTML / 入口 JS,CSS / manifest / 图标），静态资源运行时缓存，`/api/*` 永不缓存；离线打开显示壳与「当前离线，联网后可继续阅读」。
+- **网页端上传（Phase 2）**：书架「上传」按钮打开上传弹层：电脑可选整个文件夹（保留目录层级）或文件，手机可多选文件；并发 3、失败重试 2 次、逐文件进度与重试，单文件上限 90MB（服务端 95MB），上传完成自动刷新书架。
+- **格式兜底**：`.txt` / `.json` / `.yaml` / 代码等只读查看；`.pdf` 由 PDF 阅读器打开，其他二进制格式展示下载卡片。
 
-Phase 2（D1 跨端块级进度、pdf.js、网页上传、PWA）、Phase 3（单目录加密分享）、Phase 4（网页/X 剪藏）不在本期范围，但模块边界已预留。
+Phase 3（单目录加密分享）与 Phase 4（网页/X 剪藏）不在本期范围，模块边界已预留。
 
 ## 技术栈
 
 - Cloudflare Workers + Static Assets + `@cloudflare/vite-plugin`（固定 1.x 稳定线以配合 `wrangler.jsonc`）+ Hono
 - React 19 + TypeScript + Vite 7 + Tailwind CSS v4
 - markdown-it + markdown-it-anchor + markdown-it-task-lists + highlight.js（常用语言子集）+ KaTeX + Mermaid（动态 `import()` 拆分 chunk）+ DOMPurify
+- `pdfjs-dist`（PDF 阅读器懒加载 chunk，资源自托管）+ Cloudflare D1（阅读进度）
 - Vitest + jsdom
 
 ## 快速开始（本地）
@@ -34,8 +39,9 @@ npm install
 cp .dev.vars.example .dev.vars
 # 编辑 .dev.vars，设置 AUTH_USERNAME / AUTH_PASSWORD（可选 SESSION_SECRET）
 
-npm run seed:local   # 把 seed/ 下的 17 个样例对象写入本地模拟 R2
-npm run dev          # 启动 Vite + Workers 本地运行时
+npm run db:migrate:local  # 对本地模拟 D1 应用 migrations/（阅读进度表，只需一次）
+npm run seed:local        # 把 seed/ 下的 17 个样例对象写入本地模拟 R2
+npm run dev               # 启动 Vite + Workers 本地运行时（predev 自动复制 pdf.js 资源到 public/pdf）
 ```
 
 打开终端输出的本地地址（默认 `http://localhost:5173`），使用 `.dev.vars` 里的账号登录。
@@ -64,8 +70,10 @@ npm run verify:local # 真实本地 Workers + 模拟 R2 端到端流程（需先
 前置：已安装并登录 `wrangler`（`npx wrangler login`），账号已开通 R2（需绑定支持外币扣款的卡片；不超额不扣费），并准备一个自定义域名（R2 需绑卡激活，国内访问建议绑定自定义域名而非 `*.workers.dev`）。
 
 ```bash
-# 1. 创建私有 R2 桶（只需一次）
+# 1. 创建私有 R2 桶与 D1 数据库（只需一次）
 npx wrangler r2 bucket create any-reader-files
+npx wrangler d1 create any-reader-db   # 把输出的 database_id 填入 wrangler.jsonc 的 d1_databases
+npx wrangler d1 migrations apply any-reader-db --remote   # 或 npm run db:migrate:remote
 
 # 2. 写入运行时 Secret（不要写进仓库）
 npx wrangler secret put AUTH_USERNAME
@@ -77,7 +85,7 @@ npx wrangler secret put SESSION_SECRET
 npm run deploy
 ```
 
-`wrangler.jsonc` 已配置：Worker 入口 `src/worker/index.ts`、静态资源 + SPA 回退（`not_found_handling: single-page-application`）、`/api/*` 优先走 Worker、R2 绑定 `BUCKET` → `any-reader-files`、可观测性与 source map 上传。
+`wrangler.jsonc` 已配置：Worker 入口 `src/worker/index.ts`、静态资源 + SPA 回退（`not_found_handling: single-page-application`）、`/api/*` 优先走 Worker、R2 绑定 `BUCKET` → `any-reader-files`、D1 绑定 `DB` → `any-reader-db`（`database_id: 710df33c-a2f4-42ff-a6ac-3873473a11fe`，迁移目录 `migrations/`）、可观测性与 source map 上传。`npm run build` 的 `prebuild` 会把 pdf.js 资源复制到 `public/pdf/`（已 gitignore，随部署上传 264 个静态资源），`postbuild` 生成 `dist/client/sw.js`。
 
 > 说明：`@cloudflare/vite-plugin` 固定为 `^1.72.2`（1.x 稳定线），因为它与 `wrangler.jsonc` / `wrangler deploy` / `wrangler secret` 工作流一致；2.x 已切换到新的 `cloudflare.config.ts` 配置格式，升级时只需迁移配置文件。
 
@@ -192,6 +200,11 @@ any-reader/
 | `/api/auth/logout` | POST | 公开 | `200 { ok: true }` + 清除 Cookie |
 | `/api/tree` | GET | Owner | `?prefix=<dir/>` → `{ prefix, folders, files, truncated }`；非法前缀 `400` |
 | `/api/file` | GET | Owner | `?path=<key>`；支持 `Range`（`206`/`416`），扩展名兜底 `Content-Type`，SVG 加沙箱头 |
+| `/api/file` | HEAD | Owner | 同 GET 校验与响应头，无正文（供 pdf.js Range 探测） |
+| `/api/progress` | GET | Owner | 带 `path` → `{ progress: null \| { path, kind, anchor, index, fraction, total, updatedAt, device } }`；不带 `path` → `{ entries }` 按 `updated_at DESC`（默认 2000 条） |
+| `/api/progress` | PUT | Owner | `{ path, kind, anchor, index, fraction, total, device? }` → `{ ok, updatedAt }`；`updated_at` 由服务端写入，同路径覆盖（LWW）；非法 `400` |
+| `/api/progress` | DELETE | Owner | `?path=<key>` 删除进度（书架「回到顶部」清零） |
+| `/api/upload` | PUT | Owner | `?path=<key>`，请求体直接流式写入 R2（按扩展名设置 `Content-Type`），超 95MB 返回 `413`，同名覆盖 |
 
 ## 验收对照
 
@@ -200,9 +213,11 @@ any-reader/
 3. 本地端到端：`npm run seed:local && npm run verify:local`，真实 Workers 运行时 + 模拟 R2 验证登录、目录树、文件读取、206 Range、SVG CSP 与登出后 `401`。
 4. 部署与同步手册：见上方「部署到 Cloudflare」、「上传本地目录到 R2（内置脚本）」与「同步本地大目录到 R2（rclone）」。
 5. 上传脚本：`npm test` 中 `test/upload-r2.test.ts` 覆盖 glob、前缀规范化、参数解析、文件筛选与 Key 映射；已用 `--local --verify` 实测上传回读与 sha256 校验。
+6. Phase 2 自动化测试（共 17 个测试文件 / 131 条）：进度 API（鉴权 / 校验 / LWW / 列表 / 删除，FakeD1）、上传 API（鉴权 / 路径 / 覆盖 / 413 / HEAD）、进度锚点纯函数与书架聚合（`test/progress-client.test.ts`）、PDF 布局与虚拟化计算（`test/pdf-layout.test.ts`）、上传队列计划（`test/uploader.test.ts`）。
+7. Phase 2 浏览器实测：Markdown 滚动保存→刷新恢复→「回到顶部」清零；打开另一篇后回书架点击文件夹书卡续读最近阅读篇；书架显示「已读 2 / 51 篇 · 刚刚」；4 页 PDF 渲染/进度恢复/页导航跳转/手机适宽；上传单文件后书架即时出现并可读；PWA 断网重载应用壳且离线登录提示「当前离线，联网后可继续阅读」，Cache Storage 内无 `/api/` 条目。
 
 ## 已知边界与后续阶段
 
-- Phase 1 不提供在线编辑、多用户注册/权限、EPUB/DOCX 渲染与全局文件名搜索。
+- Phase 1/2 不提供在线编辑、多用户注册/权限、URL 分享、EPUB/DOCX 渲染与全局文件名搜索；Phase 2 不缓存离线文档、不做 PDF 批注/文本层/全文搜索，网页上传不提供断点续传与删除。
 - 渲染后的图片来自同源 `/api/file`，自动携带 `HttpOnly` Cookie；外部图片直接加载，可能受目标站点防盗链影响。
 - 登录与 API 在 Workers 免费版额度内运行；R2 免费额度为 10GB 存储、零下行流量费（需绑卡激活）。
