@@ -49,6 +49,24 @@ describe('POST /api/auth/login', () => {
     expect(res.headers.get('set-cookie') ?? '').toContain('Secure');
   });
 
+  it('omits Secure for private LAN HTTP origins used for phone testing', async () => {
+    const body = { username: 'owner', password: 'correct-horse-battery-staple' };
+    for (const url of [
+      'http://192.168.1.20:5173/api/auth/login',
+      'http://10.0.0.5:5173/api/auth/login',
+      'http://172.20.10.2:5173/api/auth/login',
+      'http://my-mac.local:5173/api/auth/login',
+    ]) {
+      const res = await loginRequest(body, url);
+      expect(res.status, url).toBe(200);
+      expect(res.headers.get('set-cookie') ?? '', url).not.toContain('Secure');
+    }
+    const publicHttp = await loginRequest(body, 'http://reader.example.com/api/auth/login');
+    expect(publicHttp.headers.get('set-cookie') ?? '').toContain('Secure');
+    const lanHttps = await loginRequest(body, 'https://192.168.1.20:5173/api/auth/login');
+    expect(lanHttps.headers.get('set-cookie') ?? '').toContain('Secure');
+  });
+
   it('returns the same 401 response for wrong username and wrong password', async () => {
     const wrongUser = await loginRequest({ username: 'nobody', password: 'correct-horse-battery-staple' });
     const wrongPass = await loginRequest({ username: 'owner', password: 'wrong-password' });

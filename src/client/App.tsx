@@ -167,6 +167,10 @@ export default function App() {
 
   const handleLogin = async (username: string, password: string) => {
     await apiLogin(username, password);
+    const me = await fetchMe();
+    if (!me.authenticated) {
+      throw new Error('登录会话未能保存：请确认通过 HTTPS 或 localhost / 局域网地址访问');
+    }
     const loc = parseReaderLocation(window.location.search, window.location.hash);
     setDocPath(loc.file);
     setDocHash(loc.hash);

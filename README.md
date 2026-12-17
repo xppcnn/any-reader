@@ -38,6 +38,14 @@ npm run dev          # 启动 Vite + Workers 本地运行时
 
 打开终端输出的本地地址（默认 `http://localhost:5173`），使用 `.dev.vars` 里的账号登录。
 
+### 手机 / 局域网联调
+
+```bash
+npm run dev:lan   # vite --host 0.0.0.0，监听局域网所有网卡
+```
+
+终端会打印形如 `http://192.168.x.x:5173/` 的 Network 地址，用手机（同一 Wi-Fi）打开即可。为了在手机上能通过 HTTP 登录成功，当请求源是 `localhost` / `127.0.0.1` 或私有网段（`10.x`、`172.16–31.x`、`192.168.x`、`169.254.x`、`*.local`）的纯 HTTP 地址时，会话 Cookie 会自动省略 `Secure` 属性；生产自定义域名始终是 HTTPS，Cookie 仍带 `Secure`。若手机浏览器打不开，请确认 macOS 防火墙已允许 Node 入站连接，或先关闭代理/VPN。
+
 本地模拟 R2 的持久化目录为 `.wrangler/state/v3`，与 `vite dev` 的本地 Worker 共用。样例库覆盖：两级嵌套目录、Frontmatter、行内/块级公式、Mermaid、`./` 与 `../` 图片、原始 HTML `<img>`、中文含空格与 `%` 文件名、`.md` 互链与锚点、纯文本/代码/JSON、PDF 占位卡以及应被隐藏的 `.DS_Store`。
 
 ## 测试与验证

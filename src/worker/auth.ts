@@ -109,8 +109,31 @@ export function parseCookie(header: string | null | undefined, name: string): st
   return null;
 }
 
+function isPrivateDevHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return true;
+  if (host.endsWith('.local') || host.endsWith('.localhost')) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const parts = [Number(ipv4[1]), Number(ipv4[2]), Number(ipv4[3]), Number(ipv4[4])];
+    if (!parts.every((part) => part >= 0 && part <= 255)) return false;
+    const [a = 0, b = 0] = parts;
+    if (a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  }
+  if (host.startsWith('[') && host.endsWith(']')) {
+    const inner = host.slice(1, -1);
+    if (inner === '::1') return true;
+    if (/^f[cd][0-9a-f]{2}:/i.test(inner) || /^fe80:/i.test(inner)) return true;
+  }
+  return false;
+}
+
 function isLocalHttp(url: URL): boolean {
-  return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname);
+  return url.protocol === 'http:' && isPrivateDevHost(url.hostname);
 }
 
 function cookieAttributes(requestUrl: string, maxAge: number): string {
