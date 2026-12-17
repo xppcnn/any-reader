@@ -1,18 +1,4 @@
 import DOMPurify from 'dompurify';
-import hljs from 'highlight.js/lib/core';
-import bash from 'highlight.js/lib/languages/bash';
-import css from 'highlight.js/lib/languages/css';
-import diff from 'highlight.js/lib/languages/diff';
-import go from 'highlight.js/lib/languages/go';
-import javascript from 'highlight.js/lib/languages/javascript';
-import json from 'highlight.js/lib/languages/json';
-import markdownLanguage from 'highlight.js/lib/languages/markdown';
-import python from 'highlight.js/lib/languages/python';
-import rust from 'highlight.js/lib/languages/rust';
-import sql from 'highlight.js/lib/languages/sql';
-import typescript from 'highlight.js/lib/languages/typescript';
-import xml from 'highlight.js/lib/languages/xml';
-import yaml from 'highlight.js/lib/languages/yaml';
 import katex from 'katex';
 import MarkdownIt from 'markdown-it';
 import anchor from 'markdown-it-anchor';
@@ -20,6 +6,7 @@ import taskLists from 'markdown-it-task-lists';
 import { extensionOf } from '../../shared/mime';
 import { fileApiUrl, isExternalUrl, resolveRelativeKey } from '../../shared/path';
 import { parseFrontmatter, type Frontmatter } from './frontmatter';
+import { escapeHtmlText as escapeHtml, hasLanguage, highlightCode } from './highlight';
 
 export interface TocItem {
   id: string;
@@ -36,43 +23,6 @@ export interface RenderedMarkdown {
 
 export interface RenderMarkdownOptions {
   docPath: string;
-}
-
-function registerLanguages(): void {
-  hljs.registerLanguage('bash', bash);
-  hljs.registerLanguage('sh', bash);
-  hljs.registerLanguage('shell', bash);
-  hljs.registerLanguage('css', css);
-  hljs.registerLanguage('diff', diff);
-  hljs.registerLanguage('go', go);
-  hljs.registerLanguage('javascript', javascript);
-  hljs.registerLanguage('js', javascript);
-  hljs.registerLanguage('jsx', javascript);
-  hljs.registerLanguage('json', json);
-  hljs.registerLanguage('markdown', markdownLanguage);
-  hljs.registerLanguage('md', markdownLanguage);
-  hljs.registerLanguage('python', python);
-  hljs.registerLanguage('py', python);
-  hljs.registerLanguage('rust', rust);
-  hljs.registerLanguage('sql', sql);
-  hljs.registerLanguage('typescript', typescript);
-  hljs.registerLanguage('ts', typescript);
-  hljs.registerLanguage('tsx', typescript);
-  hljs.registerLanguage('xml', xml);
-  hljs.registerLanguage('html', xml);
-  hljs.registerLanguage('yaml', yaml);
-  hljs.registerLanguage('yml', yaml);
-}
-
-registerLanguages();
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function slugifyHeading(text: string): string {
@@ -216,8 +166,9 @@ md.renderer.rules.fence = (tokens, idx, _options, env) => {
   const label = escapeHtml(language || 'text');
   let body: string;
   let className = '';
-  if (language && hljs.getLanguage(language)) {
-    body = hljs.highlight(token.content, { language, ignoreIllegals: true }).value;
+  const highlighted = hasLanguage(language) ? highlightCode(token.content, language) : null;
+  if (highlighted !== null) {
+    body = highlighted;
     className = ` class="hljs language-${label}"`;
   } else {
     body = escapeHtml(token.content);
