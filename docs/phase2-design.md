@@ -163,6 +163,6 @@ CREATE INDEX idx_reading_progress_updated ON reading_progress(updated_at DESC);
 ## 13. 实现与验收结论
 
 - **已实现：** D1 数据库 `any-reader-db`（迁移 `migrations/0001_reading_progress.sql`，绑定 `DB`）、进度 API（GET/PUT/DELETE + 列表）、上传 API（`PUT /api/upload?path=`，95MB 上限）、`HEAD /api/file`、块锚点采集与恢复（Markdown/纯文本/PDF）、书架进度与续读、章节式 PDF 阅读器（pdf.js 5.7.284 自托管 worker/cmaps/fonts/wasm + 连续滚动虚拟化 + 页导航 + 缩放/适宽/页码）、PWA（manifest + 图标 + 仅应用壳 Service Worker，`/api/*` 永不缓存）、网页上传弹层（文件夹/多文件、并发 3、重试 2 次、逐文件进度与重试）。
-- **验证结果：** `npm run verify` 通过（17 个测试文件、131 条测试；`tsc --noEmit` + `vite build` 成功，PDF 阅读器与 pdf.js worker 为独立异步 chunk，SW 清单 9 项）；`npm run verify:local` 通过；本地 Chrome 实测通过：滚动保存→刷新恢复→「回到顶部」清零、书架进度显示与点击续读最近文档、4 页 PDF 渲染/进度恢复/页导航跳转、网页上传后书架即时出现并可阅读、断网后应用壳与「当前离线」提示、402×874 手机视口布局；线上 D1 迁移与 `npm run deploy` 成功（版本 `0b751d97`，全局探测 `/`、`/api/auth/me`、`/manifest.webmanifest`、`/sw.js` 均 200，未登录 `/api/progress` 为 401）。
+- **验证结果：** `npm run verify` 通过（17 个测试文件、131 条测试；`tsc --noEmit` + `vite build` 成功，PDF 阅读器与 pdf.js worker 为独立异步 chunk，SW 清单 9 项）；`npm run verify:local` 通过；本地 Chrome 实测通过：滚动保存→刷新恢复→「回到顶部」清零、书架进度显示与点击续读最近文档、4 页 PDF 渲染/进度恢复/页导航跳转、网页上传后书架即时出现并可阅读、断网后应用壳与「当前离线」提示、402×874 手机视口布局；线上 D1 迁移与 `npm run deploy` 成功（版本 `cd70648b`，全局探测 `/`、`/api/auth/me`、`/manifest.webmanifest`、`/sw.js` 均 200，未登录 `/api/progress` 为 401）。
 - **与设计的差异：** `/api/file` 的 `HEAD` 已补以配合 pdf.js 探测；图标由 `scripts/generate-icons.mjs` 生成；`public/pdf/` 由 `predev`/`prebuild` 自动复制且不入库；`scripts/generate-sw.mjs` 在 `postbuild` 生成 `dist/client/sw.js`。
 [chosen: 批准，按此实现]
