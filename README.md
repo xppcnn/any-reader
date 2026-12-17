@@ -83,7 +83,42 @@ npm run deploy
 
 登录页暴露在公网，建议在 Cloudflare 控制台为 `POST /api/auth/login` 加一条免费的 Rate limiting 规则（例如单 IP 每分钟 10 次，超限 Block 或 Managed Challenge）。这与代码中的常量时间校验互补，无需额外 Worker 绑定。
 
-### 同步本地大目录到 R2（rclone）
+### 上传本地目录到 R2（内置脚本）
+
+没有 rclone、或只需要一次性把某个目录的 `.md` 与配图传上云时，用仓库自带的上传脚本（底层调用 `wrangler r2 object put`，零额外依赖，已登录 `wrangler` 即可）：
+
+```bash
+# 把整个目录原样上传到桶根
+npm run upload:r2 -- ~/notes
+
+# 只传根目录的 .md 与 images/ 下的配图，放到桶内前缀「Agent设计模式之美/」下
+npm run upload:r2 -- '/Users/xppcnn/Desktop/课件/JK_101162601-Agent设计模式之美【已完结】' \
+  --prefix 'Agent设计模式之美' --include '*.md' --include 'images/**'
+
+# 先看会上传哪些对象，不实际写入
+npm run upload:r2 -- ~/notes --prefix notes --dry-run
+
+# 上传后逐个回读校验 sha256（较慢）；--local 则写入本地模拟 R2
+npm run upload:r2 -- ~/notes --prefix notes --verify
+```
+
+| 选项 | 默认 | 说明 |
+| --- | --- | --- |
+| `--prefix <路径>` | 空（桶根） | 桶内前缀目录，拒绝 `..` / 反斜杠 / 控制字符 |
+| `--bucket <名称>` | `$R2_BUCKET` 或 `any-reader-files` | 目标桶 |
+| `--local` | 关 | 写入本地模拟 R2（默认上传远程 R2） |
+| `--include <glob>` | `**`（全部） | 只上传匹配的相对路径；可重复；`*` 限单段、`**` 跨段、`?` 单字符，其余字符按字面量（`[ ] ( ) +` 不作通配） |
+| `--exclude <glob>` | 无 | 排除匹配的相对路径；可重复 |
+| `--hidden` | 关 | 包含点开头的隐藏文件/目录（默认跳过，如 `.DS_Store`） |
+| `--concurrency <n>` | `6` | 并发上传数（1–64） |
+| `--retries <n>` | `1` | 单文件失败重试次数（0–10） |
+| `--dry-run` / `--verify` | 关 | 只列清单 / 上传后逐个回读校验 sha256 |
+
+- 相对路径原样成为 R2 Key，桶内层级即阅读器目录树；`.md` 里的 `images/...` 相对路径随目录结构保持一致即可正常显示。
+- 同名对象会被覆盖（`--force`）；脚本不做删除，清理旧文件请用 rclone 或控制台。
+- `--local` 时对象写入 `.wrangler/state/v3/r2/<bucket>/`，与 `vite dev` 使用的本地模拟 R2 一致。
+
+### 同步本地大目录到 R2（rclone，增量同步推荐）
 
 R2 兼容 S3 协议，在个人电脑上用 rclone 做增量同步最稳。`~/.config/rclone/rclone.conf`：
 
@@ -131,6 +166,7 @@ any-reader/
 ├── seed/                       # 本地联调样例笔记库
 ├── scripts/
 │   ├── seed-local-r2.mjs       # 一键写入样例到本地模拟 R2（--remote 可传线上）
+│   ├── upload-to-r2.mjs        # 通用目录上传：前缀 / include / exclude / 并发 / 校验（npm run upload:r2）
 │   └── verify-local.mjs        # 本地端到端流程验证
 ├── src/
 │   ├── shared/                 # 前后端共享：路径校验/自然排序/相对路径/MIME/类型
@@ -160,7 +196,8 @@ any-reader/
 1. 自动化测试：`npm test` 覆盖登录/错误拒绝/登出清 Cookie、HMAC 验签与过期/篡改/异密钥拒绝、路径穿越与兄弟目录守卫、自然排序、Range 解析、Frontmatter、KaTeX、Mermaid 占位、相对图片/HTML 图片/`.md` 互链重写与 XSS 清洗。
 2. 类型检查与构建：`npm run verify`（`tsc --noEmit` + Vitest + `vite build`），构建产物中 Mermaid 为独立异步 chunk。
 3. 本地端到端：`npm run seed:local && npm run verify:local`，真实 Workers 运行时 + 模拟 R2 验证登录、目录树、文件读取、206 Range、SVG CSP 与登出后 `401`。
-4. 部署与同步手册：见上方「部署到 Cloudflare」与「同步本地大目录到 R2」。
+4. 部署与同步手册：见上方「部署到 Cloudflare」、「上传本地目录到 R2（内置脚本）」与「同步本地大目录到 R2（rclone）」。
+5. 上传脚本：`npm test` 中 `test/upload-r2.test.ts` 覆盖 glob、前缀规范化、参数解析、文件筛选与 Key 映射；已用 `--local --verify` 实测上传回读与 sha256 校验。
 
 ## 已知边界与后续阶段
 

@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "verify": "npm run typecheck && npm test && npm run build",
     "seed:local": "node scripts/seed-local-r2.mjs",
+    "upload:r2": "node scripts/upload-to-r2.mjs",
     "verify:local": "node scripts/verify-local.mjs",
     "cf-typegen": "wrangler types"
   },
