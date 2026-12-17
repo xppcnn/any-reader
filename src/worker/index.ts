@@ -4,10 +4,13 @@ import {
   buildSessionCookie,
   isAuthenticated,
   readAuthConfig,
+  requireOwner,
   SESSION_TTL_SECONDS,
   signSession,
   verifyCredentials,
 } from './auth';
+import { listTree } from './tree';
+import { isValidPrefix } from '../shared/path';
 import './env';
 
 export const app = new Hono<{ Bindings: Env }>();
@@ -44,6 +47,13 @@ app.post('/api/auth/login', async (c) => {
 app.post('/api/auth/logout', (c) => {
   c.header('Set-Cookie', buildClearCookie(c.req.url));
   return c.json({ ok: true });
+});
+
+app.get('/api/tree', requireOwner, async (c) => {
+  const prefix = c.req.query('prefix') ?? '';
+  if (!isValidPrefix(prefix)) return c.json({ error: '非法目录前缀' }, 400);
+  const tree = await listTree(c.env.BUCKET, prefix);
+  return c.json(tree);
 });
 
 app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404));
