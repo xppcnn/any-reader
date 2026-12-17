@@ -93,7 +93,7 @@ export function resolveRelativeKey(
   if (options.allowHash) {
     const hashIndex = href.indexOf('#');
     if (hashIndex >= 0) {
-      hash = href.slice(hashIndex + 1);
+      hash = safeDecode(href.slice(hashIndex + 1));
       href = href.slice(0, hashIndex);
     }
   }
