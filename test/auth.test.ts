@@ -56,6 +56,7 @@ describe('POST /api/auth/login', () => {
       'http://10.0.0.5:5173/api/auth/login',
       'http://172.20.10.2:5173/api/auth/login',
       'http://my-mac.local:5173/api/auth/login',
+      'http://100.73.206.32:52470/api/auth/login',
     ]) {
       const res = await loginRequest(body, url);
       expect(res.status, url).toBe(200);
@@ -63,6 +64,8 @@ describe('POST /api/auth/login', () => {
     }
     const publicHttp = await loginRequest(body, 'http://reader.example.com/api/auth/login');
     expect(publicHttp.headers.get('set-cookie') ?? '').toContain('Secure');
+    const nonTailscaleCgnat = await loginRequest(body, 'http://100.128.0.1:5173/api/auth/login');
+    expect(nonTailscaleCgnat.headers.get('set-cookie') ?? '').toContain('Secure');
     const lanHttps = await loginRequest(body, 'https://192.168.1.20:5173/api/auth/login');
     expect(lanHttps.headers.get('set-cookie') ?? '').toContain('Secure');
   });
