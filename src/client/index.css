@@ -3043,25 +3043,36 @@ mark.reader-highlight.is-flash {
 }
 .ask-composer-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   padding: 5px 5px 5px 12px;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: 14px;
 }
 .ask-composer-row:focus-within {
   border-color: var(--color-accent);
 }
-.ask-composer-row input {
+.ask-composer-row textarea {
   flex: 1;
   min-width: 0;
-  height: 34px;
+  min-height: 36px;
+  max-height: 120px;
+  padding: 7px 0;
+  margin: 0;
   border: 0;
   background: transparent;
   outline: none;
-  font: 400 14px/1.4 var(--font-ui);
+  resize: none;
+  overflow-y: auto;
+  font: 400 15px/1.45 var(--font-ui);
   color: var(--color-text);
+  box-sizing: border-box;
+}
+@media (max-width: 1023px) {
+  .ask-composer-row textarea {
+    font-size: 16px;
+  }
 }
 .ask-composer-row button {
   display: inline-flex;
@@ -3222,15 +3233,7 @@ mark.reader-highlight.is-flash {
   font-size: 12.5px;
 }
 
-/* ============ Free Q&A banner & full-summary chip ============ */
-.ask-context-free {
-  padding: 10px 14px;
-}
-.ask-context-free .ask-context-quote {
-  -webkit-line-clamp: 1;
-  font-family: var(--font-ui);
-  font-weight: 500;
-}
+/* ============ Full-summary chip ============ */
 .ask-chip-accent {
   display: inline-flex;
   align-items: center;

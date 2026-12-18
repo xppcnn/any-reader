@@ -49,14 +49,22 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
   const [savingExcerpt, setSavingExcerpt] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+    if (!coarse) inputRef.current?.focus();
     return () => {
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+  }, [input, historyOpen]);
 
   useEffect(() => {
     const element = bodyRef.current;
@@ -241,7 +249,9 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
     }
   };
 
-  const metaLine = [target.sectionTitle, target.blockAnchor].filter(Boolean).join(' · ');
+  const submitInput = () => {
+    void sendPrompt(input);
+  };
 
   return (
     <>
@@ -252,7 +262,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
             <Sparkles size={15} aria-hidden="true" />
           </span>
           <span className="ask-title">AI 伴读</span>
-          <span className="ask-kind">{targetKindLabel(target)}</span>
+          {!isFree ? <span className="ask-kind">{targetKindLabel(target)}</span> : null}
           <span style={{ flex: 1 }} />
           <button
             type="button"
@@ -303,14 +313,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
           </div>
         ) : (
           <>
-            {isFree ? (
-              <div className="ask-context ask-context-free">
-                <div className="ask-context-info">
-                  <div className="ask-context-label">当前文档 · 不自动附带正文</div>
-                  <p className="ask-context-quote">{target.sectionTitle || docPath}</p>
-                </div>
-              </div>
-            ) : (
+            {!isFree ? (
               <div className="ask-context">
                 {target.previewKind !== 'text' ? (
                   <div className="ask-context-media">
@@ -322,12 +325,10 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                   </div>
                 ) : null}
                 <div className="ask-context-info">
-                  <div className="ask-context-label">提问对象 · {targetKindLabel(target)}</div>
                   <p className="ask-context-quote">{target.quote || target.assetKey || '（无原文）'}</p>
-                  {metaLine ? <div className="ask-context-meta">{metaLine}</div> : null}
                 </div>
               </div>
-            )}
+            ) : null}
 
             <div className="ask-body" ref={bodyRef}>
               {isFree ? (
@@ -341,7 +342,6 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                     >
                       <Sparkles size={13} aria-hidden="true" />
                       {FULL_SUMMARY_LABEL}
-                      {target.documentTruncated ? '（前 2.4 万字）' : ''}
                     </button>
                   </div>
                 ) : null
@@ -360,16 +360,6 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                   ))}
                 </div>
               )}
-
-              {messages.length === 0 ? (
-                <p className="toc-empty ask-empty">
-                  {isFree
-                    ? target.documentText
-                      ? '直接输入问题随手聊；需要通览整篇可点上方「总结全文」，想问具体段落请直接划词。'
-                      : '直接输入问题随手聊；想问具体内容请划词或使用「问本页图」。'
-                    : '点击上面的快捷指令或直接输入问题；回答会带入选区/图片与所在上下文章节。'}
-                </p>
-              ) : null}
 
               {error ? (
                 <div className="ask-error" role="alert">
@@ -437,35 +427,35 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
               ) : null}
             </div>
 
-            <form
-              className="ask-composer"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void sendPrompt(input);
-              }}
-            >
+            <div className="ask-composer">
               <div className="ask-composer-row">
-                <input
+                <textarea
                   ref={inputRef}
-                  type="text"
-                  aria-label="继续追问"
-                  placeholder={isFree ? '随便问点什么…' : target.targetType === 'text' ? '继续追问…' : '继续追问这张图…'}
+                  rows={1}
+                  aria-label="提问输入框"
+                  placeholder={isFree ? '问点什么…' : '继续追问…'}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  data-form-type="other"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                    const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+                    if (coarse) return;
+                    event.preventDefault();
+                    submitInput();
+                  }}
                 />
-                <button type="submit" aria-label="发送" disabled={streaming || !input.trim()}>
+                <button type="button" aria-label="发送" disabled={streaming || !input.trim()} onClick={submitInput}>
                   <ArrowUp size={16} aria-hidden="true" />
                 </button>
               </div>
-              <div className="ask-composer-meta">
-                <span>
-                  {isFree
-                    ? '自由提问 · 不附带正文'
-                    : `已带入${targetKindLabel(target)}与上下文 · 约 ${Math.max(1, Math.round((target.surroundingText.length + target.quote.length + (target.mermaidSource?.length ?? 0)) / 2))} 字`}
-                </span>
-                <span>自动保存历史</span>
-              </div>
-            </form>
+            </div>
           </>
         )}
       </aside>
