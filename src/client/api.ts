@@ -151,3 +151,54 @@ export function uploadFile(
     xhr.send(file);
   });
 }
+
+import type {
+  Annotation,
+  AnnotationCreateRequest,
+  AnnotationCreateResponse,
+  AnnotationListResponse,
+  AnnotationUpdateRequest,
+  AnnotationUpdateResponse,
+} from '../shared/types';
+
+export async function fetchAnnotations(options: { path?: string; q?: string; limit?: number } = {}): Promise<Annotation[]> {
+  const params = new URLSearchParams();
+  if (options.path !== undefined) params.set('path', options.path);
+  if (options.q) params.set('q', options.q);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  const query = params.toString();
+  const res = await request(`/api/annotations${query ? `?${query}` : ''}`, { credentials: 'same-origin' });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  const data = (await res.json()) as AnnotationListResponse;
+  return data.annotations;
+}
+
+export async function createAnnotation(body: AnnotationCreateRequest): Promise<Annotation> {
+  const res = await request('/api/annotations', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return ((await res.json()) as AnnotationCreateResponse).annotation;
+}
+
+export async function updateAnnotation(id: string, body: AnnotationUpdateRequest): Promise<Annotation> {
+  const res = await request(`/api/annotations/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return ((await res.json()) as AnnotationUpdateResponse).annotation;
+}
+
+export async function deleteAnnotation(id: string): Promise<void> {
+  const res = await request(`/api/annotations/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+}
