@@ -27,6 +27,21 @@ export function SelectionActionBar({ docKind, onCreate, onToast, onError }: Sele
 
   useEffect(() => {
     let timer: number | null = null;
+    let pointerDown = false;
+
+    const cancel = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const isBarNode = (node: Node | null): boolean => {
+      if (!node) return false;
+      const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+      return Boolean(element?.closest('.selection-bar'));
+    };
+
     const evaluate = () => {
       const selection = window.getSelection();
       if (selection && isInsideBar(selection.anchorNode)) return;
@@ -47,17 +62,71 @@ export function SelectionActionBar({ docKind, onCreate, onToast, onError }: Sele
         return next;
       });
     };
-    const schedule = () => {
-      if (timer !== null) return;
+
+    const selectionIsEmpty = (): boolean => {
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return true;
+      const range = selection.getRangeAt(0);
+      return range.collapsed || selection.toString().trim() === '';
+    };
+
+    // Wait until the selection gesture has settled: reset the debounce on every
+    // selectionchange and stay hidden while a pointer is held down (drag-select,
+    // double click, or mobile selection handles being dragged).
+    const schedule = (delay: number) => {
+      if (pointerDown) return;
+      cancel();
       timer = window.setTimeout(() => {
         timer = null;
+        if (pointerDown) return;
         evaluate();
-      }, 70);
+      }, delay);
     };
-    document.addEventListener('selectionchange', schedule);
+
+    const onSelectionChange = () => {
+      const selection = window.getSelection();
+      if (selection && isInsideBar(selection.anchorNode)) return;
+      if (selectionIsEmpty()) {
+        cancel();
+        setInfo(null);
+        return;
+      }
+      if (pointerDown) {
+        cancel();
+        setInfo(null);
+        return;
+      }
+      schedule(160);
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (isBarNode(event.target instanceof Node ? event.target : null)) return;
+      pointerDown = true;
+      cancel();
+      setInfo(null);
+    };
+
+    const onPointerUp = () => {
+      if (!pointerDown) return;
+      pointerDown = false;
+      if (!selectionIsEmpty()) schedule(120);
+    };
+
+    const onPointerCancel = () => {
+      pointerDown = false;
+      schedule(120);
+    };
+
+    document.addEventListener('selectionchange', onSelectionChange);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointercancel', onPointerCancel, true);
     return () => {
-      document.removeEventListener('selectionchange', schedule);
-      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onSelectionChange);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerup', onPointerUp, true);
+      window.removeEventListener('pointercancel', onPointerCancel, true);
+      cancel();
     };
   }, [docKind]);
 
