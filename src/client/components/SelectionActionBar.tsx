@@ -100,10 +100,27 @@ export function SelectionActionBar({ docKind, onCreate, onToast, onError }: Sele
     };
 
     const onPointerDown = (event: PointerEvent) => {
-      if (isBarNode(event.target instanceof Node ? event.target : null)) return;
+      const target = event.target instanceof Node ? event.target : null;
+      if (isBarNode(target)) return;
       pointerDown = true;
       cancel();
       setInfo(null);
+      // Only a gesture that starts on text may produce a new selection. Clicking an
+      // image, diagram, toolbar or empty background dismisses any existing text selection
+      // (some browsers keep it alive after clicking an image, which used to reopen the bar).
+      const element = target instanceof Element ? target : target?.parentElement ?? null;
+      const interactive = element?.closest(
+        'img, .mermaid-block, picture, video, svg, canvas, button, a, input, textarea, select, [role="button"]',
+      );
+      const textHost = interactive
+        ? null
+        : element?.closest(
+            '.md-content :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, pre, figcaption), .plain-code, .textLayer',
+          );
+      if (!textHost) {
+        window.getSelection()?.removeAllRanges();
+        pointerDown = false;
+      }
     };
 
     const onPointerUp = () => {
