@@ -213,7 +213,7 @@ any-reader/
 3. 本地端到端：`npm run seed:local && npm run verify:local`，真实 Workers 运行时 + 模拟 R2 验证登录、目录树、文件读取、206 Range、SVG CSP 与登出后 `401`。
 4. 部署与同步手册：见上方「部署到 Cloudflare」、「上传本地目录到 R2（内置脚本）」与「同步本地大目录到 R2（rclone）」。
 5. 上传脚本：`npm test` 中 `test/upload-r2.test.ts` 覆盖 glob、前缀规范化、参数解析、文件筛选与 Key 映射；已用 `--local --verify` 实测上传回读与 sha256 校验。
-6. Phase 2 自动化测试（共 17 个测试文件 / 131 条）：进度 API（鉴权 / 校验 / LWW / 列表 / 删除，FakeD1）、上传 API（鉴权 / 路径 / 覆盖 / 413 / HEAD）、进度锚点纯函数与书架聚合（`test/progress-client.test.ts`）、PDF 布局与虚拟化计算（`test/pdf-layout.test.ts`）、上传队列计划（`test/uploader.test.ts`）。
+6. Phase 2 自动化测试（共 18 个测试文件 / 137 条）：进度 API（鉴权 / 校验 / LWW / 列表 / 删除，FakeD1）、上传 API（鉴权 / 路径 / 覆盖 / 413 / HEAD）、进度锚点纯函数与书架聚合（`test/progress-client.test.ts`）、PDF 布局与虚拟化计算（`test/pdf-layout.test.ts`）、上传队列计划（`test/uploader.test.ts`）。
 7. PDF 文字层与搜索：`test/pdf-search.test.ts` 覆盖匹配算法、循环索引与跨 span 高亮/清理；浏览器实测 4 页 PDF text layer 可选中文/英文文本（Selection 取到「Any Reader PDF - Page 4 of 4」）、搜索「Page」得 1 / 4、下一匹配跨页跳转并更新页码与高亮、缩放后高亮保留、无匹配显示、关闭清除高亮、402×874 手机搜索栏不溢出。
 8. Phase 2 浏览器实测：Markdown 滚动保存→刷新恢复→「回到顶部」清零；打开另一篇后回书架点击文件夹书卡续读最近阅读篇；书架显示「已读 2 / 51 篇 · 刚刚」；4 页 PDF 渲染/进度恢复/页导航跳转/手机适宽；上传单文件后书架即时出现并可读；PWA 断网重载应用壳且离线登录提示「当前离线，联网后可继续阅读」，Cache Storage 内无 `/api/` 条目。
 
