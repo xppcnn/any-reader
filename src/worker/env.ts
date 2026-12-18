@@ -3,6 +3,9 @@ declare global {
     AUTH_USERNAME?: string;
     AUTH_PASSWORD?: string;
     SESSION_SECRET?: string;
+    AI_BASE_URL?: string;
+    AI_MODEL?: string;
+    AI_API_KEY?: string;
     DB: D1Database;
   }
 }

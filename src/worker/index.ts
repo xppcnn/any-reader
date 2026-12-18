@@ -13,6 +13,15 @@ import { listTree } from './tree';
 import { buildFileResponseHeaders, parseRangeHeader } from './file';
 import { deleteProgress, getProgress, listProgress, putProgress, validateProgressInput } from './progress';
 import { handleUpload } from './upload';
+import {
+  createAnnotation,
+  deleteAnnotation,
+  listAnnotations,
+  parseAnnotationLimit,
+  updateAnnotation,
+  validateAnnotationCreate,
+  validateAnnotationUpdate,
+} from './annotations';
 import { isValidKey, isValidPrefix } from '../shared/path';
 import './env';
 
@@ -138,6 +147,52 @@ app.delete('/api/progress', requireOwner, async (c) => {
   const path = c.req.query('path') ?? '';
   if (!isValidKey(path)) return c.json({ error: '非法文件路径' }, 400);
   await deleteProgress(c.env, path);
+  return c.json({ ok: true });
+});
+
+app.get('/api/annotations', requireOwner, async (c) => {
+  const path = c.req.query('path');
+  if (path !== undefined && !isValidKey(path)) return c.json({ error: '非法文件路径' }, 400);
+  const q = c.req.query('q') ?? '';
+  if (q.length > 200) return c.json({ error: '搜索关键词过长' }, 400);
+  const limit = parseAnnotationLimit(c.req.query('limit'));
+  const annotations = await listAnnotations(c.env, { path, q, limit });
+  return c.json({ annotations });
+});
+
+app.post('/api/annotations', requireOwner, async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: '请求体格式错误' }, 400);
+  }
+  const parsed = validateAnnotationCreate(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const annotation = await createAnnotation(c.env, parsed.value);
+  return c.json({ annotation }, 201);
+});
+
+app.patch('/api/annotations/:id', requireOwner, async (c) => {
+  const id = c.req.param('id');
+  if (!id || id.length > 80) return c.json({ error: '非法摘录 ID' }, 400);
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: '请求体格式错误' }, 400);
+  }
+  const parsed = validateAnnotationUpdate(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const annotation = await updateAnnotation(c.env, id, parsed.value);
+  if (!annotation) return c.json({ error: '摘录不存在' }, 404);
+  return c.json({ annotation });
+});
+
+app.delete('/api/annotations/:id', requireOwner, async (c) => {
+  const id = c.req.param('id');
+  if (!id || id.length > 80) return c.json({ error: '非法摘录 ID' }, 400);
+  await deleteAnnotation(c.env, id);
   return c.json({ ok: true });
 });
 

@@ -78,3 +78,66 @@ export interface UploadResponse {
   path: string;
   size: number;
 }
+
+export type AnnotationTargetType = 'text' | 'image' | 'mermaid' | 'pdf_page';
+
+export type AnnotationColor = 'yellow' | 'green' | 'blue';
+
+export interface AnnotationQAEntry {
+  question: string;
+  answer: string;
+  createdAt?: number;
+}
+
+export interface Annotation {
+  id: string;
+  docPath: string;
+  docKind: ProgressKind;
+  targetType: AnnotationTargetType;
+  blockAnchor: string;
+  startOffset: number;
+  endOffset: number;
+  quote: string;
+  prefix: string;
+  suffix: string;
+  assetKey: string;
+  color: AnnotationColor;
+  note: string;
+  qa: AnnotationQAEntry[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AnnotationCreateRequest {
+  docPath: string;
+  docKind?: ProgressKind;
+  targetType?: AnnotationTargetType;
+  blockAnchor?: string;
+  startOffset?: number;
+  endOffset?: number;
+  quote?: string;
+  prefix?: string;
+  suffix?: string;
+  assetKey?: string;
+  color?: AnnotationColor;
+  note?: string;
+  qa?: AnnotationQAEntry[];
+}
+
+export interface AnnotationUpdateRequest {
+  note?: string;
+  color?: AnnotationColor;
+  qa?: AnnotationQAEntry[];
+}
+
+export interface AnnotationListResponse {
+  annotations: Annotation[];
+}
+
+export interface AnnotationCreateResponse {
+  annotation: Annotation;
+}
+
+export interface AnnotationUpdateResponse {
+  annotation: Annotation;
+}
