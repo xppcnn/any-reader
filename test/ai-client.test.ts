@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { renderAnswerHtml } from '../src/client/ai/answer-markdown';
-import { collectSiblingContext, contextFromTextSelection, sectionTitleFor } from '../src/client/ai/context';
+import { collectSiblingContext, contextForFreeAsk, contextFromTextSelection, prepareFullDocumentText, sectionTitleFor } from '../src/client/ai/context';
 
 describe('renderAnswerHtml', () => {
   it('renders paragraphs, lists, code fences, bold and inline code safely', () => {
@@ -61,5 +61,28 @@ describe('ask context helpers', () => {
       previewKind: 'text',
     });
     expect(target.surroundingText).toContain('扮演评审者');
+  });
+
+  it('builds a context-free ask target with optional capped full-document text for summary', () => {
+    const short = prepareFullDocumentText('  # 标题\n正文  ', 100);
+    expect(short).toEqual({ text: '# 标题\n正文', truncated: false });
+
+    const long = prepareFullDocumentText('字'.repeat(300), 100);
+    expect(long.text.length).toBe(100);
+    expect(long.truncated).toBe(true);
+
+    const target = contextForFreeAsk('Agent/04-loop.md', '全文内容');
+    expect(target).toMatchObject({
+      targetType: 'free',
+      quote: '',
+      surroundingText: '',
+      sectionTitle: '04-loop.md',
+      previewKind: 'free',
+      documentText: '全文内容',
+      documentTruncated: false,
+    });
+
+    const pdfTarget = contextForFreeAsk('book/paper.pdf', null);
+    expect(pdfTarget.documentText).toBeUndefined();
   });
 });

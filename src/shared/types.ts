@@ -143,7 +143,7 @@ export interface AnnotationUpdateResponse {
   annotation: Annotation;
 }
 
-export type AskTargetType = 'text' | 'image' | 'mermaid' | 'pdf_page';
+export type AskTargetType = 'text' | 'image' | 'mermaid' | 'pdf_page' | 'free' | 'document';
 
 export interface FeatureFlags {
   ai: boolean;

@@ -4,13 +4,14 @@ import type { ChatCompletionChunk, ChatCompletionMessageParam } from 'openai/res
 import { isValidKey } from '../shared/path';
 import type { AskHistoryMessage, AskRequest, AskTargetType } from '../shared/types';
 
-const TARGET_TYPES: ReadonlySet<string> = new Set(['text', 'image', 'mermaid', 'pdf_page']);
+const TARGET_TYPES: ReadonlySet<string> = new Set(['text', 'image', 'mermaid', 'pdf_page', 'free', 'document']);
 const MAX_BODY_CHARS = 6_500_000;
 const MAX_QUESTION = 2000;
 const MAX_HISTORY = 12;
 const MAX_HISTORY_CHARS = 6000;
 const MAX_QUOTE = 4000;
 const MAX_SURROUNDING = 6000;
+const MAX_DOCUMENT = 24000;
 const MAX_MERMAID = 20000;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_DATA_URL = 6_000_000;
@@ -27,6 +28,11 @@ const SYSTEM_PROMPT = [
   '你是嵌入在 Any Reader 阅读器里的中文伴读助手，帮助用户理解当前技术文档。',
   '回答必须紧扣用户正在看的原文、图片或图表与提供的上下文，不要编造；信息不足或看不清就明确说明。',
   '回答简洁清晰，保留专业术语，可使用少量 Markdown。',
+].join('');
+
+const FREE_SYSTEM_PROMPT = [
+  '你是嵌入在 Any Reader 阅读器里的中文伴读助手。',
+  '用户正在阅读技术文档并自由提问（未附带具体正文段落）。请直接、简洁、清晰地回答用户的问题，保留专业术语，可使用少量 Markdown。',
 ].join('');
 
 export type AskValidation = { ok: true; value: AskRequest } | { ok: false; error: string };
@@ -64,7 +70,8 @@ export function validateAskInput(input: unknown): AskValidation {
 
   const quote = cleanText(record.quote, MAX_QUOTE);
   if (quote === null) return { ok: false, error: '选中原文过长或格式错误' };
-  const surroundingText = cleanText(record.surroundingText, MAX_SURROUNDING);
+  const surroundingLimit = targetType === 'document' ? MAX_DOCUMENT : MAX_SURROUNDING;
+  const surroundingText = cleanText(record.surroundingText, surroundingLimit);
   if (surroundingText === null) return { ok: false, error: '上下文过长或格式错误' };
   const sectionTitle = cleanText(record.sectionTitle, 200);
   if (sectionTitle === null) return { ok: false, error: '章节标题过长' };
@@ -95,6 +102,9 @@ export function validateAskInput(input: unknown): AskValidation {
   if (targetType === 'mermaid' && !mermaidSource.trim()) return { ok: false, error: '缺少 Mermaid 源码' };
   if (targetType === 'text' && !quote.trim() && !surroundingText.trim()) {
     return { ok: false, error: '缺少提问上下文' };
+  }
+  if (targetType === 'document' && !surroundingText.trim()) {
+    return { ok: false, error: '缺少文档正文内容' };
   }
 
   const history: AskHistoryMessage[] = [];
@@ -161,6 +171,15 @@ async function resolveImage(env: Env, input: AskRequest): Promise<ResolvedImage 
 
 function buildContextText(input: AskRequest): string {
   const lines: string[] = [];
+  if (input.targetType === 'free') {
+    lines.push(`当前阅读文档：${input.docPath}`);
+    return lines.join('\n\n');
+  }
+  if (input.targetType === 'document') {
+    lines.push(`当前阅读文档：${input.docPath}`);
+    if (input.surroundingText) lines.push(`文档全文内容：\n${input.surroundingText.slice(0, MAX_DOCUMENT)}`);
+    return lines.join('\n\n');
+  }
   if (input.sectionTitle) lines.push(`章节：${input.sectionTitle}`);
   if (input.targetType === 'text') {
     if (input.quote) lines.push(`用户选中的原文：\n${input.quote}`);
@@ -185,8 +204,9 @@ export function buildUpstreamMessages(
   input: AskRequest,
   imageDataUrl: string | null,
 ): Array<{ role: string; content: unknown }> {
+  const basePrompt = input.targetType === 'free' ? FREE_SYSTEM_PROMPT : SYSTEM_PROMPT;
   const context = buildContextText(input);
-  const system = context ? `${SYSTEM_PROMPT}\n\n【当前上下文】\n${context}` : SYSTEM_PROMPT;
+  const system = context ? `${basePrompt}\n\n【当前上下文】\n${context}` : basePrompt;
   const messages: Array<{ role: string; content: unknown }> = [{ role: 'system', content: system }];
   for (const item of input.history ?? []) messages.push({ role: item.role, content: item.content });
   if (imageDataUrl) {

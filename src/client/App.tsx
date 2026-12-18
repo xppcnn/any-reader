@@ -1,4 +1,4 @@
-import { BookOpen, X } from 'lucide-react';
+import { Bookmark, BookOpen, ListTree, Settings, Sparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Annotation, AnnotationQAEntry } from '../shared/types';
@@ -25,9 +25,10 @@ import { GlobalAnnotationsView } from './components/GlobalAnnotationsView';
 import { ImageActions, type ImageAskInput, type ImageCollectInput } from './components/ImageActions';
 import { SelectionActionBar } from './components/SelectionActionBar';
 import { AskPanel } from './components/AskPanel';
-import { buildImageAskTarget, contextFromPdfPage, contextFromTextSelection, type AskTarget } from './ai/context';
+import { buildImageAskTarget, contextForFreeAsk, contextFromPdfPage, contextFromTextSelection, type AskTarget } from './ai/context';
 import { Bookshelf } from './components/Bookshelf';
 import { LoginView } from './components/LoginView';
+import { MobileRadialMenu, type RadialMenuItem } from './components/MobileRadialMenu';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarTree } from './components/SidebarTree';
 import { TopBar, type FontSize } from './components/TopBar';
@@ -88,7 +89,10 @@ export default function App() {
   const [reloadToken, setReloadToken] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tocOpen, setTocOpen] = useState<boolean>(() => window.innerWidth >= 1280);
-  const [drawer, setDrawer] = useState<'tree' | 'toc' | 'annotations' | null>(null);
+  const [drawer, setDrawer] = useState<'nav' | 'annotations' | null>(null);
+  const [navTab, setNavTab] = useState<'toc' | 'tree'>('toc');
+  const [selectionActive, setSelectionActive] = useState(false);
+  const [imageOverlayActive, setImageOverlayActive] = useState(false);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [unresolvedIds, setUnresolvedIds] = useState<Set<string>>(() => new Set());
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
@@ -487,12 +491,20 @@ export default function App() {
     [openAsk],
   );
 
+  const handleOpenFreeAsk = useCallback(() => {
+    if (!docPath) return;
+    const fullContent = docState.status === 'ready' ? docState.content : null;
+    openAsk(contextForFreeAsk(docPath, fullContent));
+  }, [docPath, docState, openAsk]);
+
   const handleAutoSaveQa = useCallback(
     async ({ target, question, answer }: { target: AskTarget; question: string; answer: string }) => {
       if (!docPath) return;
+      const savedTargetType =
+        target.targetType === 'free' || target.targetType === 'document' ? 'text' : target.targetType;
       await createQaEntry({
         docPath,
-        targetType: target.targetType,
+        targetType: savedTargetType,
         blockAnchor: target.blockAnchor,
         startOffset: target.startOffset,
         endOffset: target.endOffset,
@@ -508,13 +520,15 @@ export default function App() {
   const handleSaveQaToExcerpt = useCallback(
     async (turns: AnnotationQAEntry[], target: AskTarget) => {
       if (!docPath || !docKind || docKind === 'unsupported') return;
+      if (target.targetType === 'free' || target.targetType === 'document') return;
+      const annotationTargetType = target.targetType;
       const existing = annotations.find((item) =>
-        target.targetType === 'text'
+        annotationTargetType === 'text'
           ? item.targetType === 'text' &&
             item.blockAnchor === target.blockAnchor &&
             item.startOffset === target.startOffset &&
             item.endOffset === target.endOffset
-          : item.assetKey === target.assetKey && item.targetType === target.targetType,
+          : item.assetKey === target.assetKey && item.targetType === annotationTargetType,
       );
       if (existing) {
         const updated = await updateAnnotationApi(existing.id, { qa: [...existing.qa, ...turns] });
@@ -524,7 +538,7 @@ export default function App() {
       const created = await createAnnotationApi({
         docPath,
         docKind,
-        targetType: target.targetType,
+        targetType: annotationTargetType,
         blockAnchor: target.blockAnchor,
         startOffset: target.startOffset,
         endOffset: target.endOffset,
@@ -575,7 +589,6 @@ export default function App() {
               onToggleSidebar={() => setSidebarOpen((value) => !value)}
               onChangeFontSize={setFontSize}
               onToggleToc={toggleTocPanel}
-              onOpenDrawer={(mode) => setDrawer(mode)}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenShelf={openShelf}
               onOpenBook={openBookDefault}
@@ -658,6 +671,55 @@ export default function App() {
 
   const showDesktopAnnotations = Boolean(docState.status === 'ready' && annotationsOpen);
   const showDesktopToc = Boolean(docState.status === 'ready' && tocOpen && !annotationsOpen && (kind === 'markdown' || kind === 'pdf'));
+  const hasOutline = kind === 'pdf' || (kind === 'markdown' && toc.length > 0);
+  const activeNavTab: 'toc' | 'tree' = hasOutline ? navTab : 'tree';
+
+  const radialItems: RadialMenuItem[] = [
+    {
+      id: 'shelf',
+      label: '书架',
+      icon: <BookOpen size={19} aria-hidden="true" />,
+      accent: true,
+      onSelect: openShelf,
+    },
+    {
+      id: 'nav',
+      label: '目录',
+      icon: <ListTree size={19} aria-hidden="true" />,
+      onSelect: () => {
+        if (!hasOutline) setNavTab('tree');
+        setDrawer('nav');
+      },
+    },
+    {
+      id: 'annotations',
+      label: '摘录',
+      icon: <Bookmark size={19} aria-hidden="true" />,
+      badge: annotations.length,
+      onSelect: () => setDrawer('annotations'),
+    },
+    ...(aiEnabled
+      ? [
+          {
+            id: 'ai',
+            label: 'AI 问答',
+            icon: <Sparkles size={19} aria-hidden="true" />,
+            accent: true,
+            onSelect: handleOpenFreeAsk,
+          },
+        ]
+      : []),
+    {
+      id: 'settings',
+      label: '设置',
+      icon: <Settings size={19} aria-hidden="true" />,
+      onSelect: () => setSettingsOpen(true),
+    },
+  ];
+
+  const radialHidden = Boolean(
+    drawer || askTarget || settingsOpen || bubble || selectionActive || imageOverlayActive,
+  );
 
   return (
     <>
@@ -692,7 +754,6 @@ export default function App() {
             onToggleSidebar={() => setSidebarOpen((value) => !value)}
             onChangeFontSize={setFontSize}
             onToggleToc={toggleTocPanel}
-            onOpenDrawer={(mode) => setDrawer(mode)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenShelf={openShelf}
             onOpenBook={openBookDefault}
@@ -725,6 +786,7 @@ export default function App() {
               onAsk={handleAskSelection}
               onToast={notify}
               onError={notify}
+              onActiveChange={setSelectionActive}
             />
           ) : null}
           {kind === 'markdown' && docState.status === 'ready' ? (
@@ -735,6 +797,7 @@ export default function App() {
               onAsk={handleAskImage}
               onToast={notify}
               onError={notify}
+              onActiveChange={setImageOverlayActive}
             />
           ) : null}
           {bubble ? (
@@ -792,25 +855,43 @@ export default function App() {
               className="drawer"
               role="dialog"
               aria-modal="true"
-              aria-label={drawer === 'tree' ? '文档目录' : drawer === 'annotations' ? '摘录' : '文章大纲'}
+              aria-label={drawer === 'annotations' ? '摘录' : activeNavTab === 'tree' ? '本书目录' : kind === 'pdf' ? '页导航' : '本页大纲'}
             >
               <div className="drawer-head">
-                {drawer === 'tree' ? (
-                  <>
-                    <span className="brand-mark">
-                      <BookOpen size={14} aria-hidden="true" />
-                    </span>
-                    <span className="brand-name">目录</span>
-                    <span className="brand-spacer" />
-                  </>
-                ) : drawer === 'annotations' ? (
-                  <>
-                    <span className="toc-label">摘录（{annotations.length}）</span>
-                    <span className="brand-spacer" />
-                  </>
+                {drawer === 'nav' ? (
+                  hasOutline ? (
+                    <div className="seg drawer-tabs" role="tablist" aria-label="目录与大纲切换">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeNavTab === 'toc'}
+                        aria-pressed={activeNavTab === 'toc'}
+                        onClick={() => setNavTab('toc')}
+                      >
+                        {kind === 'pdf' ? '页导航' : '本页大纲'}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeNavTab === 'tree'}
+                        aria-pressed={activeNavTab === 'tree'}
+                        onClick={() => setNavTab('tree')}
+                      >
+                        本书目录
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="brand-mark">
+                        <BookOpen size={14} aria-hidden="true" />
+                      </span>
+                      <span className="brand-name">本书目录</span>
+                      <span className="brand-spacer" />
+                    </>
+                  )
                 ) : (
                   <>
-                    <span className="toc-label">{kind === 'pdf' ? '页导航' : '本页大纲'}</span>
+                    <span className="toc-label">摘录（{annotations.length}）</span>
                     <span className="brand-spacer" />
                   </>
                 )}
@@ -830,7 +911,7 @@ export default function App() {
                     showHeader={false}
                   />
                 </div>
-              ) : drawer === 'tree' ? (
+              ) : activeNavTab === 'tree' ? (
                 <div className="drawer-tree">
                   <SidebarTree
                     activePath={docPath}
@@ -862,6 +943,7 @@ export default function App() {
           </>
         ) : null}
       </div>
+      <MobileRadialMenu items={radialItems} hidden={radialHidden} />
       {settingsPanel}
     </>
   );

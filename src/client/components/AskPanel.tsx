@@ -22,8 +22,12 @@ interface ChatMessage {
 
 const TEXT_PROMPTS = ['解释这段', '举个例子', '翻译', '提炼要点'];
 const IMAGE_PROMPTS = ['讲讲这张图', '按步骤拆解', '结合上下文解释', '提取图中文字'];
+const FULL_SUMMARY_LABEL = '总结全文';
+const FULL_SUMMARY_QUESTION = '请总结这篇文档的核心内容、关键观点与实用要点。';
 
 function targetKindLabel(target: AskTarget): string {
+  if (target.targetType === 'free') return '自由提问';
+  if (target.targetType === 'document') return '全文总结';
   if (target.targetType === 'image') return '图片';
   if (target.targetType === 'mermaid') return '图表';
   if (target.targetType === 'pdf_page') return 'PDF 页图';
@@ -59,19 +63,30 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages, streaming, historyOpen]);
 
-  const prompts = target.targetType === 'text' ? TEXT_PROMPTS : IMAGE_PROMPTS;
+  const isFree = target.targetType === 'free';
+  const prompts = isFree ? [] : target.targetType === 'text' ? TEXT_PROMPTS : IMAGE_PROMPTS;
 
   const sendPrompt = useCallback(
-    async (rawQuestion: string) => {
+    async (rawQuestion: string, options?: { summarizeDocument?: boolean }) => {
       const question = rawQuestion.trim();
       if (!question || streaming) return;
+      const useFullDoc = Boolean(options?.summarizeDocument && target.documentText);
+      const effectiveTarget: AskTarget = useFullDoc
+        ? {
+            ...target,
+            targetType: 'document',
+            quote: FULL_SUMMARY_LABEL,
+            surroundingText: target.documentText ?? '',
+          }
+        : target;
       setInput('');
       setError(null);
       const prior = messages
         .filter((message) => message.content.trim())
         .slice(-12)
         .map((message) => ({ role: message.role, content: message.content }));
-      setMessages((prev) => [...prev, { role: 'user', content: question }, { role: 'assistant', content: '' }]);
+      const displayQuestion = useFullDoc ? FULL_SUMMARY_LABEL : question;
+      setMessages((prev) => [...prev, { role: 'user', content: displayQuestion }, { role: 'assistant', content: '' }]);
       setStreaming(true);
       const controller = new AbortController();
       abortRef.current = controller;
@@ -81,18 +96,22 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
         await askAi(
           {
             docPath,
-            targetType: target.targetType,
-            quote: target.quote,
-            surroundingText: target.surroundingText,
-            sectionTitle: target.sectionTitle,
-            blockAnchor: target.blockAnchor,
-            startOffset: target.startOffset,
-            endOffset: target.endOffset,
-            assetKey: target.assetKey,
-            imageKey: target.imageKey,
-            imageDataUrl: target.imageDataUrl,
-            mermaidSource: target.mermaidSource,
-            question,
+            targetType: effectiveTarget.targetType,
+            quote: effectiveTarget.quote,
+            surroundingText: effectiveTarget.surroundingText,
+            sectionTitle: effectiveTarget.sectionTitle,
+            blockAnchor: effectiveTarget.blockAnchor,
+            startOffset: effectiveTarget.startOffset,
+            endOffset: effectiveTarget.endOffset,
+            assetKey: effectiveTarget.assetKey,
+            imageKey: effectiveTarget.imageKey,
+            imageDataUrl: effectiveTarget.imageDataUrl,
+            mermaidSource: effectiveTarget.mermaidSource,
+            question: useFullDoc
+              ? target.documentTruncated
+                ? `${FULL_SUMMARY_QUESTION}（注：文档过长，仅提供了前段正文）`
+                : FULL_SUMMARY_QUESTION
+              : question,
             history: prior,
           },
           {
@@ -147,7 +166,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
       }
       if (answer.trim()) {
         try {
-          await onAutoSave({ target, question, answer });
+          await onAutoSave({ target: effectiveTarget, question: displayQuestion, answer });
         } catch (err: unknown) {
           if (err instanceof ApiRequestError && err.status === 401) onUnauthorized?.();
           setError('回答已生成，但自动保存失败：' + errorMessage(err, '网络错误'));
@@ -284,41 +303,71 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
           </div>
         ) : (
           <>
-            <div className="ask-context">
-              {target.previewKind !== 'text' ? (
-                <div className="ask-context-media">
-                  {target.previewKind === 'image' && target.previewSrc ? (
-                    <img src={target.previewSrc} alt="" />
-                  ) : (
-                    <Sparkles size={18} aria-hidden="true" />
-                  )}
+            {isFree ? (
+              <div className="ask-context ask-context-free">
+                <div className="ask-context-info">
+                  <div className="ask-context-label">当前文档 · 不自动附带正文</div>
+                  <p className="ask-context-quote">{target.sectionTitle || docPath}</p>
                 </div>
-              ) : null}
-              <div className="ask-context-info">
-                <div className="ask-context-label">提问对象 · {targetKindLabel(target)}</div>
-                <p className="ask-context-quote">{target.quote || target.assetKey || '（无原文）'}</p>
-                {metaLine ? <div className="ask-context-meta">{metaLine}</div> : null}
               </div>
-            </div>
+            ) : (
+              <div className="ask-context">
+                {target.previewKind !== 'text' ? (
+                  <div className="ask-context-media">
+                    {target.previewKind === 'image' && target.previewSrc ? (
+                      <img src={target.previewSrc} alt="" />
+                    ) : (
+                      <Sparkles size={18} aria-hidden="true" />
+                    )}
+                  </div>
+                ) : null}
+                <div className="ask-context-info">
+                  <div className="ask-context-label">提问对象 · {targetKindLabel(target)}</div>
+                  <p className="ask-context-quote">{target.quote || target.assetKey || '（无原文）'}</p>
+                  {metaLine ? <div className="ask-context-meta">{metaLine}</div> : null}
+                </div>
+              </div>
+            )}
 
             <div className="ask-body" ref={bodyRef}>
-              <div className="ask-quick" role="group" aria-label="快捷指令">
-                {prompts.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    className="ask-chip"
-                    disabled={streaming}
-                    onClick={() => void sendPrompt(prompt)}
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
+              {isFree ? (
+                target.documentText ? (
+                  <div className="ask-quick" role="group" aria-label="快捷指令">
+                    <button
+                      type="button"
+                      className="ask-chip ask-chip-accent"
+                      disabled={streaming}
+                      onClick={() => void sendPrompt(FULL_SUMMARY_LABEL, { summarizeDocument: true })}
+                    >
+                      <Sparkles size={13} aria-hidden="true" />
+                      {FULL_SUMMARY_LABEL}
+                      {target.documentTruncated ? '（前 2.4 万字）' : ''}
+                    </button>
+                  </div>
+                ) : null
+              ) : (
+                <div className="ask-quick" role="group" aria-label="快捷指令">
+                  {prompts.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="ask-chip"
+                      disabled={streaming}
+                      onClick={() => void sendPrompt(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {messages.length === 0 ? (
                 <p className="toc-empty ask-empty">
-                  点击上面的快捷指令或直接输入问题；回答会带入选区/图片与所在上下文章节。
+                  {isFree
+                    ? target.documentText
+                      ? '直接输入问题随手聊；需要通览整篇可点上方「总结全文」，想问具体段落请直接划词。'
+                      : '直接输入问题随手聊；想问具体内容请划词或使用「问本页图」。'
+                    : '点击上面的快捷指令或直接输入问题；回答会带入选区/图片与所在上下文章节。'}
                 </p>
               ) : null}
 
@@ -362,15 +411,17 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                           <Copy size={14} aria-hidden="true" />
                           复制
                         </button>
-                        <button
-                          type="button"
-                          className="btn-primary ask-action-btn"
-                          disabled={savingExcerpt}
-                          onClick={() => void saveToExcerpt()}
-                        >
-                          <Bookmark size={14} aria-hidden="true" />
-                          {savingExcerpt ? '保存中…' : '存到摘录'}
-                        </button>
+                        {!isFree ? (
+                          <button
+                            type="button"
+                            className="btn-primary ask-action-btn"
+                            disabled={savingExcerpt}
+                            onClick={() => void saveToExcerpt()}
+                          >
+                            <Bookmark size={14} aria-hidden="true" />
+                            {savingExcerpt ? '保存中…' : '存到摘录'}
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -398,7 +449,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                   ref={inputRef}
                   type="text"
                   aria-label="继续追问"
-                  placeholder={target.targetType === 'text' ? '继续追问…' : '继续追问这张图…'}
+                  placeholder={isFree ? '随便问点什么…' : target.targetType === 'text' ? '继续追问…' : '继续追问这张图…'}
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
                 />
@@ -408,7 +459,9 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
               </div>
               <div className="ask-composer-meta">
                 <span>
-                  已带入{targetKindLabel(target)}与上下文 · 约 {Math.max(1, Math.round((target.surroundingText.length + target.quote.length + (target.mermaidSource?.length ?? 0)) / 2))} 字
+                  {isFree
+                    ? '自由提问 · 不附带正文'
+                    : `已带入${targetKindLabel(target)}与上下文 · 约 ${Math.max(1, Math.round((target.surroundingText.length + target.quote.length + (target.mermaidSource?.length ?? 0)) / 2))} 字`}
                 </span>
                 <span>自动保存历史</span>
               </div>

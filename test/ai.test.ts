@@ -58,6 +58,24 @@ describe('validateAskInput', () => {
     expect(validateAskInput({ ...base, targetType: 'image', imageDataUrl: 'data:text/html;base64,PGgxPg==' }).ok).toBe(false);
     expect(validateAskInput({ ...base, targetType: 'image', imageDataUrl: 'data:image/png;base64,AAAA' }).ok).toBe(true);
     expect(validateAskInput({ ...base, docPath: '../x' }).ok).toBe(false);
+    expect(validateAskInput({ docPath: 'book/a.md', targetType: 'free', question: '什么是 ReAct？' }).ok).toBe(true);
+    expect(validateAskInput({ docPath: 'book/a.md', targetType: 'document', surroundingText: '', question: '总结全文' }).ok).toBe(false);
+    expect(
+      validateAskInput({
+        docPath: 'book/a.md',
+        targetType: 'document',
+        surroundingText: '甲'.repeat(12000),
+        question: '总结全文',
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateAskInput({
+        docPath: 'book/a.md',
+        targetType: 'document',
+        surroundingText: '甲'.repeat(24001),
+        question: '总结全文',
+      }).ok,
+    ).toBe(false);
   });
 });
 
@@ -133,6 +151,48 @@ describe('POST /api/ai/ask', () => {
     expect(payload.messages[1]).toEqual({ role: 'user', content: '上一问' });
     expect(payload.messages[2]).toEqual({ role: 'assistant', content: '上一答' });
     expect(payload.messages[3]).toEqual({ role: 'user', content: '解释这段' });
+  });
+
+  it('supports free Q&A without passage context and full-document summary without 2000-char truncation', async () => {
+    const fn = mockUpstream();
+    const env = askEnv();
+    const cookie = await loginCookie(env);
+
+    const freeRes = await requestWithCookie(env, cookie, '/api/ai/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        docPath: 'Agent/04-loop.md',
+        targetType: 'free',
+        question: '什么是幂等性？',
+      }),
+    });
+    expect(freeRes.status).toBe(200);
+    await freeRes.text();
+    const freePayload = JSON.parse(String((fn.mock.calls[0] as unknown as [string, RequestInit])[1].body)) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(String(freePayload.messages[0]?.content)).toContain('Agent/04-loop.md');
+    expect(String(freePayload.messages[0]?.content)).not.toContain('信息不足');
+    expect(freePayload.messages[1]).toEqual({ role: 'user', content: '什么是幂等性？' });
+
+    const longBody = '开头段。' + '核心内容。'.repeat(1000) + '结尾锚点。';
+    const docRes = await requestWithCookie(env, cookie, '/api/ai/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        docPath: 'Agent/04-loop.md',
+        targetType: 'document',
+        surroundingText: longBody,
+        question: '总结全文',
+      }),
+    });
+    expect(docRes.status).toBe(200);
+    await docRes.text();
+    const docPayload = JSON.parse(String((fn.mock.calls[1] as unknown as [string, RequestInit])[1].body)) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(String(docPayload.messages[0]?.content)).toContain('结尾锚点。');
   });
 
   it('reads local R2 images into a data URI and rejects unsupported/oversized images', async () => {

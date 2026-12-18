@@ -24,6 +24,7 @@ export interface ImageActionsProps {
   onAsk?: (input: ImageAskInput) => void;
   onToast: (message: string) => void;
   onError: (message: string) => void;
+  onActiveChange?: (active: boolean) => void;
 }
 
 interface TargetInfo extends ImageCollectInput {
@@ -65,7 +66,15 @@ function isCoarsePointer(): boolean {
   }
 }
 
-export function ImageActions({ annotations, onCollect, aiEnabled = false, onAsk, onToast, onError }: ImageActionsProps) {
+export function ImageActions({
+  annotations,
+  onCollect,
+  aiEnabled = false,
+  onAsk,
+  onToast,
+  onError,
+  onActiveChange,
+}: ImageActionsProps) {
   const [hover, setHover] = useState<{ info: TargetInfo; rect: DOMRect } | null>(null);
   const [sheet, setSheet] = useState<TargetInfo | null>(null);
   const [lightbox, setLightbox] = useState<TargetInfo | null>(null);
@@ -73,6 +82,12 @@ export function ImageActions({ annotations, onCollect, aiEnabled = false, onAsk,
   const [busy, setBusy] = useState(false);
   const hoverRef = useRef<Element | null>(null);
   const longPressRef = useRef<{ timer: number; x: number; y: number; element: Element } | null>(null);
+
+  useEffect(() => {
+    onActiveChange?.(sheet !== null || lightbox !== null);
+  }, [lightbox, onActiveChange, sheet]);
+
+  useEffect(() => () => onActiveChange?.(false), [onActiveChange]);
 
   const collectedKeys = new Set(
     annotations

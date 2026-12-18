@@ -1,8 +1,8 @@
-import type { ProgressKind } from '../../shared/types';
+import type { AskTargetType, ProgressKind } from '../../shared/types';
 import type { SelectionPayload } from '../annotations/selection';
 
 export interface AskTarget {
-  targetType: 'text' | 'image' | 'mermaid' | 'pdf_page';
+  targetType: AskTargetType;
   blockAnchor: string;
   startOffset: number;
   endOffset: number;
@@ -15,11 +15,14 @@ export interface AskTarget {
   mermaidSource?: string;
   imageKey?: string;
   imageDataUrl?: string;
+  documentText?: string;
+  documentTruncated?: boolean;
   previewSrc: string | null;
-  previewKind: 'image' | 'mermaid' | 'text' | 'pdf_page';
+  previewKind: 'image' | 'mermaid' | 'text' | 'pdf_page' | 'free';
 }
 
 const MAX_CONTEXT_CHARS = 1800;
+export const MAX_FULL_DOC_CHARS = 24000;
 const IMAGE_EXTENSIONS: Record<string, boolean> = { png: true, jpg: true, jpeg: true, webp: true, gif: true };
 
 function blockText(element: Element | null): string {
@@ -216,5 +219,37 @@ export function contextFromPdfPage(page: number, imageDataUrl: string, pageText:
     imageDataUrl,
     previewSrc: imageDataUrl,
     previewKind: 'pdf_page',
+  };
+}
+
+export function prepareFullDocumentText(
+  content: string | null | undefined,
+  maxChars = MAX_FULL_DOC_CHARS,
+): { text: string; truncated: boolean } {
+  const cleaned = (content ?? '').trim();
+  if (cleaned.length <= maxChars) return { text: cleaned, truncated: false };
+  return { text: cleaned.slice(0, maxChars), truncated: true };
+}
+
+/** Builds a context-free ask target; carries optional documentText solely for the on-demand "总结全文" shortcut. */
+export function contextForFreeAsk(docPath: string, fullContent?: string | null): AskTarget {
+  const fileName = docPath.slice(docPath.lastIndexOf('/') + 1);
+  const prepared = fullContent ? prepareFullDocumentText(fullContent) : null;
+  const hasDoc = Boolean(prepared && prepared.text.length > 0);
+  return {
+    targetType: 'free',
+    blockAnchor: '',
+    startOffset: 0,
+    endOffset: 0,
+    quote: '',
+    prefix: '',
+    suffix: '',
+    assetKey: '',
+    sectionTitle: fileName,
+    surroundingText: '',
+    documentText: hasDoc ? prepared!.text : undefined,
+    documentTruncated: hasDoc ? prepared!.truncated : undefined,
+    previewSrc: null,
+    previewKind: 'free',
   };
 }

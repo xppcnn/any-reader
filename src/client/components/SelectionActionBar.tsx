@@ -11,6 +11,7 @@ export interface SelectionActionBarProps {
   onAsk?: (payload: SelectionPayload) => void;
   onToast?: (message: string) => void;
   onError?: (message: string) => void;
+  onActiveChange?: (active: boolean) => void;
 }
 
 function isInsideBar(node: Node | null): boolean {
@@ -23,7 +24,15 @@ function isInsideBar(node: Node | null): boolean {
  * Desktop: compact ink toolbar floating beside the selection.
  * Touch / narrow screens: bottom-docked action bar that avoids the native selection menu.
  */
-export function SelectionActionBar({ docKind, onCreate, askEnabled = false, onAsk, onToast, onError }: SelectionActionBarProps) {
+export function SelectionActionBar({
+  docKind,
+  onCreate,
+  askEnabled = false,
+  onAsk,
+  onToast,
+  onError,
+  onActiveChange,
+}: SelectionActionBarProps) {
   const [info, setInfo] = useState<SelectionInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -152,6 +161,12 @@ export function SelectionActionBar({ docKind, onCreate, askEnabled = false, onAs
   useEffect(() => {
     setInfo(null);
   }, [docKind]);
+
+  useEffect(() => {
+    onActiveChange?.(info !== null);
+  }, [info, onActiveChange]);
+
+  useEffect(() => () => onActiveChange?.(false), [onActiveChange]);
 
   if (!info) return null;
 

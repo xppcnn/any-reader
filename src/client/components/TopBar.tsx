@@ -1,4 +1,4 @@
-import { Bookmark, BookOpen, ChevronRight, List, Menu, PanelLeft, Settings } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronRight, List, PanelLeft, Settings } from 'lucide-react';
 import { bookCrumb } from '../bookshelf';
 
 export type FontSize = 'sm' | 'md' | 'lg';
@@ -11,7 +11,6 @@ export interface TopBarProps {
   onToggleSidebar: () => void;
   onChangeFontSize: (size: FontSize) => void;
   onToggleToc: () => void;
-  onOpenDrawer: (mode: 'tree' | 'toc' | 'annotations') => void;
   onOpenSettings: () => void;
   annotationsOpen?: boolean;
   annotationsCount?: number;
@@ -36,7 +35,6 @@ export function TopBar({
   onToggleSidebar,
   onChangeFontSize,
   onToggleToc,
-  onOpenDrawer,
   onOpenSettings,
   onOpenShelf,
   onOpenBook,
@@ -164,26 +162,8 @@ export function TopBar({
         </button>
       </header>
 
-      <header className="topbar-mobile">
-        <button className="icon-btn" type="button" aria-label="打开目录" onClick={() => onOpenDrawer('tree')}>
-          <Menu size={20} aria-hidden="true" />
-        </button>
+      <header className="topbar-mobile topbar-mobile-minimal">
         <div className="m-title">{fileName || 'Any Reader'}</div>
-        <button className="icon-btn" type="button" aria-label="文章大纲" onClick={() => onOpenDrawer('toc')}>
-          <List size={19} aria-hidden="true" />
-        </button>
-        <button
-          className="icon-btn"
-          type="button"
-          aria-label={annotationsCount > 0 ? `摘录（${annotationsCount}）` : '摘录'}
-          title="摘录"
-          onClick={() => onOpenDrawer('annotations')}
-        >
-          <Bookmark size={19} aria-hidden="true" />
-        </button>
-        <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
-          <Settings size={19} aria-hidden="true" />
-        </button>
       </header>
     </>
   );
