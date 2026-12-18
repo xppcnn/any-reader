@@ -2676,3 +2676,35 @@ mark.reader-highlight.is-flash {
     grid-template-columns: 1fr;
   }
 }
+
+/* selection bar entrance: rise/fade in from the selection once the gesture settles */
+.selection-bar {
+  --selection-bar-enter-y: 4px;
+  transform-origin: 50% 100%;
+  animation: selectionBarIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.selection-bar.is-desktop.is-below {
+  --selection-bar-enter-y: -4px;
+  transform-origin: 50% 0%;
+}
+.selection-bar.is-mobile {
+  --selection-bar-enter-y: 10px;
+  animation-duration: 240ms;
+}
+@keyframes selectionBarIn {
+  from {
+    opacity: 0;
+    translate: 0 var(--selection-bar-enter-y);
+    scale: 0.96;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .selection-bar {
+    animation: none;
+  }
+}
