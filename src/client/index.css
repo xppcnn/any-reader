@@ -3429,71 +3429,91 @@ mark.reader-highlight.is-flash {
       opacity 170ms ease calc(var(--open-delay, 0ms) + 45ms);
   }
 
-  /* Half-tucked right-edge hub -> glides smoothly to accent close circle */
+  /* Whole-circle floating orb -> snaps magnetically left/right, gently peeks at edge when idle */
   .radial-hub {
     position: fixed;
-    right: 0;
     z-index: 3;
-    width: 32px;
-    height: 54px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border: 1px solid var(--color-border);
-    border-right: 0;
-    border-radius: 27px 0 0 27px;
-    background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--color-surface) 90%, transparent);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     color: var(--color-text-secondary);
     box-shadow:
-      0 2px 8px rgba(31, 31, 29, 0.1),
-      0 8px 20px rgba(31, 31, 29, 0.12);
+      0 2px 8px rgba(31, 31, 29, 0.11),
+      0 8px 22px rgba(31, 31, 29, 0.13);
     display: inline-grid;
     place-items: center;
-    cursor: pointer;
+    cursor: grab;
     pointer-events: auto;
     touch-action: none;
-    opacity: 0.84;
-    transform: translate3d(0, -50%, 0);
+    opacity: 0.94;
+    transform: translate3d(-50%, -50%, 0);
     transition:
-      transform 260ms cubic-bezier(0.22, 1.12, 0.36, 1),
-      top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      left 320ms cubic-bezier(0.22, 1.15, 0.36, 1),
+      top 320ms cubic-bezier(0.22, 1.15, 0.36, 1),
+      transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
       width 210ms cubic-bezier(0.22, 1, 0.36, 1),
       height 210ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-radius 210ms ease,
       background 180ms ease,
       color 180ms ease,
       border-color 180ms ease,
-      opacity 180ms ease;
-    will-change: transform, top;
+      box-shadow 180ms ease,
+      opacity 260ms ease;
+    will-change: left, top, transform;
     -webkit-tap-highlight-color: transparent;
   }
   [data-appearance='dark'] .radial-hub {
     box-shadow:
-      0 2px 10px rgba(0, 0, 0, 0.4),
-      0 10px 24px rgba(0, 0, 0, 0.45);
+      0 2px 10px rgba(0, 0, 0, 0.42),
+      0 10px 26px rgba(0, 0, 0, 0.48);
   }
   .radial-hub:active {
     opacity: 1;
   }
 
+  /* Calm idle edge-peek: tucks ~36% into docked edge to stay out of the text */
+  .radial-root.is-peeking[data-side='right'] .radial-hub {
+    transform: translate3d(calc(-50% + 26px), -50%, 0);
+    opacity: 0.72;
+  }
+  .radial-root.is-peeking[data-side='left'] .radial-hub {
+    transform: translate3d(calc(-50% - 26px), -50%, 0);
+    opacity: 0.72;
+  }
+
   .radial-root.is-dragging .radial-hub {
-    transition: none;
+    transition:
+      transform 120ms ease,
+      box-shadow 120ms ease;
+    cursor: grabbing;
     opacity: 1;
-    width: 36px;
+    transform: translate3d(-50%, -50%, 0) scale(1.08);
+    box-shadow:
+      0 6px 16px rgba(31, 31, 29, 0.16),
+      0 14px 30px rgba(31, 31, 29, 0.18);
+  }
+  [data-appearance='dark'] .radial-root.is-dragging .radial-hub {
+    box-shadow:
+      0 6px 18px rgba(0, 0, 0, 0.5),
+      0 14px 32px rgba(0, 0, 0, 0.56);
   }
 
   .radial-root.is-open .radial-hub {
     width: 48px;
     height: 48px;
-    border: 1px solid var(--color-accent);
-    border-radius: 50%;
+    border-color: var(--color-accent);
     background: var(--color-accent);
     color: var(--color-accent-contrast);
     opacity: 1;
-    transform: translate3d(-12px, -50%, 0);
+    cursor: pointer;
+    transform: translate3d(-50%, -50%, 0);
   }
   .radial-root.is-open .radial-hub:active {
-    transform: translate3d(-12px, -50%, 0) scale(0.92);
+    transform: translate3d(-50%, -50%, 0) scale(0.92);
   }
 
   .radial-hub-glyph {
@@ -3505,7 +3525,6 @@ mark.reader-highlight.is-flash {
       opacity 160ms ease;
   }
   .radial-hub-glyph-closed {
-    margin-left: 3px;
     opacity: 1;
     transform: rotate(0deg) scale(1);
   }

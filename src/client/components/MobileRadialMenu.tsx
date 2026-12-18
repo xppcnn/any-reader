@@ -1,15 +1,20 @@
-import { ChevronLeft, X } from 'lucide-react';
+import { LayoutGrid, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import {
   clampDockRatio,
   computeSemicircleLayout,
   DEFAULT_DOCK_RATIO,
+  dockXForSide,
   dockYFromRatio,
+  resolveDockSide,
+  type DockSide,
 } from './mobile-radial-layout';
 
 const DOCK_RATIO_KEY = 'any-reader:radial-dock-ratio';
+const DOCK_SIDE_KEY = 'any-reader:radial-dock-side';
 const DRAG_THRESHOLD_PX = 7;
+const IDLE_PEEK_MS = 2500;
 
 export interface RadialMenuItem {
   id: string;
@@ -35,8 +40,19 @@ function readInitialDockRatio(): number {
   return DEFAULT_DOCK_RATIO;
 }
 
-function saveDockRatio(ratio: number): void {
+function readInitialDockSide(): DockSide {
   try {
+    const raw = window.localStorage.getItem(DOCK_SIDE_KEY);
+    if (raw === 'left' || raw === 'right') return raw;
+  } catch {
+    // ignore unavailable storage
+  }
+  return 'right';
+}
+
+function saveDockPosition(side: DockSide, ratio: number): void {
+  try {
+    window.localStorage.setItem(DOCK_SIDE_KEY, side);
     window.localStorage.setItem(DOCK_RATIO_KEY, String(Math.round(ratio * 1000) / 1000));
   } catch {
     // ignore unavailable storage
@@ -53,21 +69,27 @@ function readViewport(): { width: number; height: number } {
 }
 
 /**
- * Mobile-only (<1024px) half-tucked draggable right-edge trigger that fans out
- * into a GPU-animated semicircle radial menu with staggered spring motion.
+ * Mobile-only (<1024px) full-circle floating orb with free 2D drag, magnetic
+ * left/right edge docking, calm edge-peek when idle, and a mirrored GPU-animated
+ * semicircle radial menu.
  */
 export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProps) {
   const [open, setOpen] = useState(false);
   const [viewport, setViewport] = useState(readViewport);
+  const [dockSide, setDockSide] = useState<DockSide>(readInitialDockSide);
   const [dockRatio, setDockRatio] = useState<number>(readInitialDockRatio);
-  const [dragY, setDragY] = useState<number | null>(null);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [peeking, setPeeking] = useState(false);
+
   const dragRef = useRef<{
     pointerId: number;
+    startX: number;
     startY: number;
+    originX: number;
     originY: number;
     moved: boolean;
   } | null>(null);
-  const suppressClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
 
   useEffect(() => {
     const onResize = () => setViewport(readViewport());
@@ -83,6 +105,16 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
     if (hidden && open) setOpen(false);
   }, [hidden, open]);
 
+  // Gently tuck ~36% into the docked edge after 2.5s of inactivity so reading stays clear.
+  useEffect(() => {
+    if (open || hidden || dragPos !== null) {
+      setPeeking(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setPeeking(true), IDLE_PEEK_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, hidden, dragPos, dockSide, dockRatio]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -92,8 +124,10 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
-  const idleY = useMemo(() => dockYFromRatio(dockRatio, viewport.height), [dockRatio, viewport.height]);
-  const currentY = dragY ?? idleY;
+  const dockedX = useMemo(() => dockXForSide(dockSide, viewport.width), [dockSide, viewport.width]);
+  const dockedY = useMemo(() => dockYFromRatio(dockRatio, viewport.height), [dockRatio, viewport.height]);
+  const currentX = dragPos?.x ?? dockedX;
+  const currentY = dragPos?.y ?? dockedY;
 
   const layout = useMemo(
     () =>
@@ -102,39 +136,48 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
         anchorY: currentY,
         viewportWidth: viewport.width,
         viewportHeight: viewport.height,
+        side: dockSide,
       }),
-    [items.length, currentY, viewport.width, viewport.height],
+    [items.length, currentY, viewport.width, viewport.height, dockSide],
   );
 
   const handlePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
       if (open || event.button !== 0) return;
+      setPeeking(false);
       dragRef.current = {
         pointerId: event.pointerId,
+        startX: event.clientX,
         startY: event.clientY,
-        originY: idleY,
+        originX: dockedX,
+        originY: dockedY,
         moved: false,
       };
       event.currentTarget.setPointerCapture(event.pointerId);
     },
-    [idleY, open],
+    [dockedX, dockedY, open],
   );
 
   const handlePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
+      const dx = event.clientX - drag.startX;
       const dy = event.clientY - drag.startY;
-      if (!drag.moved && Math.abs(dy) >= DRAG_THRESHOLD_PX) {
+      if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
         drag.moved = true;
       }
       if (!drag.moved) return;
-      const minY = 84;
-      const maxY = Math.max(minY, viewport.height - 76);
-      const nextY = Math.min(maxY, Math.max(minY, drag.originY + dy));
-      setDragY(nextY);
+      const minX = 24;
+      const maxX = Math.max(minX, viewport.width - 24);
+      const minY = 76;
+      const maxY = Math.max(minY, viewport.height - 68);
+      setDragPos({
+        x: Math.min(maxX, Math.max(minX, drag.originX + dx)),
+        y: Math.min(maxY, Math.max(minY, drag.originY + dy)),
+      });
     },
-    [viewport.height],
+    [viewport.height, viewport.width],
   );
 
   const finishDrag = useCallback(
@@ -148,22 +191,26 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
         // ignore if already released
       }
       if (drag.moved) {
-        suppressClickRef.current = true;
-        const dy = event.clientY - drag.startY;
-        const nextRatio = clampDockRatio((drag.originY + dy) / Math.max(240, viewport.height));
+        suppressClickUntilRef.current = Date.now() + 250;
+        const finalX = drag.originX + (event.clientX - drag.startX);
+        const finalY = drag.originY + (event.clientY - drag.startY);
+        const nextSide = resolveDockSide(finalX, viewport.width);
+        const nextRatio = clampDockRatio(finalY / Math.max(240, viewport.height));
+        setDockSide(nextSide);
         setDockRatio(nextRatio);
-        saveDockRatio(nextRatio);
-        setDragY(null);
+        saveDockPosition(nextSide, nextRatio);
+        setDragPos(null);
       }
     },
-    [viewport.height],
+    [viewport.height, viewport.width],
   );
 
   const handleHubClick = useCallback(() => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
+    if (Date.now() < suppressClickUntilRef.current) {
+      suppressClickUntilRef.current = 0;
       return;
     }
+    setPeeking(false);
     setOpen((prev) => !prev);
   }, []);
 
@@ -172,8 +219,9 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
     item.onSelect();
   }, []);
 
-  const isDragging = dragY !== null;
+  const isDragging = dragPos !== null;
   const hubStyle: CSSProperties = {
+    left: `${open ? layout.hubX : currentX}px`,
     top: `${open ? layout.hubY : currentY}px`,
   };
   const anchorStyle: CSSProperties = {
@@ -187,7 +235,8 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
 
   return (
     <div
-      className={`radial-root${open ? ' is-open' : ''}${hidden ? ' is-hidden' : ''}${isDragging ? ' is-dragging' : ''}`}
+      className={`radial-root${open ? ' is-open' : ''}${hidden ? ' is-hidden' : ''}${isDragging ? ' is-dragging' : ''}${peeking ? ' is-peeking' : ''}`}
+      data-side={dockSide}
       aria-hidden={hidden || undefined}
     >
       <div className="radial-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />
@@ -246,7 +295,7 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
         onClick={handleHubClick}
       >
         <span className="radial-hub-glyph radial-hub-glyph-closed" aria-hidden="true">
-          <ChevronLeft size={17} strokeWidth={2.2} />
+          <LayoutGrid size={18} strokeWidth={2} />
         </span>
         <span className="radial-hub-glyph radial-hub-glyph-open" aria-hidden="true">
           <X size={21} strokeWidth={2.2} />
