@@ -384,7 +384,7 @@ export default function App() {
     };
     const pageMatch = /^page-(\d+)$/.exec(annotation.blockAnchor);
     if (pageMatch && pdfControllerRef.current) pdfControllerRef.current.gotoPage(Number(pageMatch[1]));
-    const selector = `mark[data-annotation-id="${escapeSelector(annotation.id)}"]`;
+    const selector = `[data-annotation-id="${escapeSelector(annotation.id)}"]`;
     const blockSelector = `[data-block-id="${escapeSelector(annotation.blockAnchor)}"]`;
     let attempts = 0;
     const locate = () => {
@@ -393,12 +393,12 @@ export default function App() {
         flash(mark);
         return;
       }
-      if (attempts === 10 || attempts === 22) {
+      if (attempts === 2 || attempts === 12) {
         const block = document.querySelector<HTMLElement>(blockSelector);
         if (block) block.scrollIntoView({ block: 'start' });
       }
       attempts += 1;
-      if (attempts < 36) window.setTimeout(locate, 80);
+      if (attempts < 30) window.setTimeout(locate, 80);
     };
     window.setTimeout(locate, 30);
     setBubble(null);

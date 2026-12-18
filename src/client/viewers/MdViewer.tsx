@@ -95,13 +95,18 @@ export function MdViewer({
     for (const el of Array.from(container.querySelectorAll<HTMLElement>('img[data-r2-key], .mermaid-block[data-mermaid-hash]'))) {
       const isMermaid = el.classList.contains('mermaid-block');
       const key = el.getAttribute(isMermaid ? 'data-mermaid-hash' : 'data-r2-key');
-      const collected = annotations.some(
+      const collected = annotations.find(
         (annotation) =>
           annotation.assetKey === key &&
           annotation.targetType === (isMermaid ? 'mermaid' : 'image'),
       );
-      if (collected) el.setAttribute('data-annotated', 'true');
-      else el.removeAttribute('data-annotated');
+      if (collected) {
+        el.setAttribute('data-annotated', 'true');
+        el.setAttribute('data-annotation-id', collected.id);
+      } else {
+        el.removeAttribute('data-annotated');
+        el.removeAttribute('data-annotation-id');
+      }
     }
     onUnresolvedRef.current?.(unresolved);
   }, [rendered.html, annotations]);
