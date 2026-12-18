@@ -1,6 +1,7 @@
 import { Highlighter, Image as ImageIcon, Pencil, PanelRight, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { Annotation } from '../../shared/types';
+import { AnnotationThumb } from './AnnotationThumb';
 
 export interface AnnotationsPanelProps {
   annotations: Annotation[];
@@ -74,6 +75,7 @@ function AnnotationCard({ annotation, unresolved, onJump, onUpdateNote, onDelete
         {unresolved ? <span className="annotation-stale">原文已变更</span> : null}
         <span className="annotation-time">{shortTime(annotation.createdAt)}</span>
       </div>
+      <AnnotationThumb annotation={annotation} onJump={() => onJump(annotation)} />
       <button type="button" className="annotation-card-quote" onClick={() => onJump(annotation)} title="定位到原文">
         {annotation.quote || annotation.assetKey || '（无原文）'}
       </button>

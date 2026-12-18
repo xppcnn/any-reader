@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Annotation } from '../../shared/types';
 import { ApiRequestError, deleteAnnotation, fetchAnnotations } from '../api';
 import { buildAnnotationsMarkdown } from '../annotations/export';
+import { AnnotationThumb } from './AnnotationThumb';
 
 export interface GlobalAnnotationsViewProps {
   onOpenAnnotation: (annotation: Annotation) => void;
@@ -170,6 +171,7 @@ export function GlobalAnnotationsView({ onOpenAnnotation, onUnauthorized }: Glob
                         {new Date(annotation.updatedAt).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })}
                       </span>
                     </div>
+                    <AnnotationThumb annotation={annotation} onJump={() => onOpenAnnotation(annotation)} />
                     <button
                       type="button"
                       className="annotation-card-quote"

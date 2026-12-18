@@ -272,3 +272,20 @@ describe('buildAnnotationsMarkdown', () => {
     expect(markdown).toContain('### PDF 摘录');
   });
 });
+
+describe('annotationThumbnailSrc', () => {
+  it('builds R2 file urls for image keys and passes external urls through', async () => {
+    const { annotationThumbnailSrc } = await import('../src/client/annotations/thumbnail');
+    expect(
+      annotationThumbnailSrc(makeAnnotation({ id: 'i1', targetType: 'image', assetKey: 'book/images/图表 1.png', quote: '' })),
+    ).toBe(`/api/file?path=${encodeURIComponent('book/images/图表 1.png')}`);
+    expect(
+      annotationThumbnailSrc(makeAnnotation({ id: 'i2', targetType: 'image', assetKey: 'https://example.com/a.png', quote: '' })),
+    ).toBe('https://example.com/a.png');
+    expect(
+      annotationThumbnailSrc(makeAnnotation({ id: 'm1', targetType: 'mermaid', assetKey: 'abcdef', quote: 'Mermaid 图表' })),
+    ).toBeNull();
+    expect(annotationThumbnailSrc(makeAnnotation({ id: 't1', quote: 'text' }))).toBeNull();
+    expect(annotationThumbnailSrc(makeAnnotation({ id: 'i3', targetType: 'image', assetKey: '', quote: '' }))).toBeNull();
+  });
+});
