@@ -178,3 +178,5 @@ CREATE INDEX idx_reading_progress_updated ON reading_progress(updated_at DESC);
   - 高亮：`applySearchHighlights(container, ranges)` 先撤销旧 `<mark class="pdf-search-hit">`，再按页文本偏移在 text layer 的 span 文本节点内切分包裹 `<mark>`（支持跨 span 匹配）；当前匹配带 `.is-current` 与 `data-match-index`，普通匹配浅黄、当前项橙色。
   - 跨页跳转：`jumpToMatch` 通过 `data-match-index` 轮询新当前匹配（避免拿到旧高亮），必要时先把目标页滚入视口触发虚拟化渲染，找到后滚动到匹配上方约 30% 视口处；翻页/缩放后页面重建时用 ref 中的最新高亮 ranges 重新应用。
 - **测试：** `test/pdf-search.test.ts`（6 条：匹配算法、循环索引、单/跨 span 高亮、当前项切换、清理还原）；浏览器实测见 README 验收对照第 7 条（文字选择、搜索 1 / 4、跨页跳转页码与高亮、缩放后保留、无匹配、关闭清理、移动端宽度）。
+
+- **验证与部署：** `npm run verify` 通过（18 个测试文件 / 137 条）；浏览器实测通过；`npm run deploy` 成功，线上版本 `b1412c9d`。
