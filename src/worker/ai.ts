@@ -1,3 +1,6 @@
+import OpenAI from 'openai';
+import type { Stream } from 'openai/core/streaming';
+import type { ChatCompletionChunk, ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import { isValidKey } from '../shared/path';
 import type { AskHistoryMessage, AskRequest, AskTargetType } from '../shared/types';
 
@@ -40,11 +43,9 @@ export function isAiConfigured(env: Env): boolean {
   return Boolean(env.AI_BASE_URL && env.AI_MODEL && env.AI_API_KEY);
 }
 
-/** Accepts either a base URL (.../v1) or the full .../chat/completions endpoint. */
-export function resolveChatEndpoint(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, '');
-  if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
-  return `${trimmed}/chat/completions`;
+/** OpenAI SDK baseURL: accepts either .../v1 or the full .../chat/completions endpoint. */
+export function resolveChatBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '');
 }
 
 export function validateAskInput(input: unknown): AskValidation {
@@ -213,10 +214,6 @@ function sseEvent(payload: unknown): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-function sseTextResponse(content: string): Response {
-  return new Response(sseEvent({ delta: content }) + sseEvent({ done: true }), { status: 200, headers: SSE_HEADERS });
-}
-
 function errorJson(error: string, status: number): Response {
   return new Response(JSON.stringify({ error }), {
     status,
@@ -224,13 +221,22 @@ function errorJson(error: string, status: number): Response {
   });
 }
 
-function extractErrorMessage(status: number): string {
-  if (status === 401 || status === 403) return 'AI 服务鉴权失败，请检查 Worker Secret AI_API_KEY';
-  if (status === 429) return 'AI 服务请求过于频繁，请稍后重试';
-  return `AI 服务返回错误（${status}）`;
+function mapUpstreamError(error: unknown): { message: string; status: number } {
+  if (error instanceof OpenAI.APIError) {
+    const status = error.status;
+    if (status === undefined || status === null) return { message: '无法连接 AI 服务', status: 502 };
+    if (status === 401 || status === 403) {
+      return { message: 'AI 服务鉴权失败，请检查 Worker Secret AI_API_KEY', status: 502 };
+    }
+    if (status === 429) return { message: 'AI 服务请求过于频繁，请稍后重试', status: 502 };
+    return { message: `AI 服务返回错误（${status}）`, status: 502 };
+  }
+  const name = (error as { name?: string } | null)?.name;
+  if (name === 'AbortError' || name === 'APIUserAbortError') return { message: '已取消', status: 499 };
+  return { message: '无法连接 AI 服务', status: 502 };
 }
 
-/** Proxies one question to an OpenAI-compatible Chat Completions endpoint and normalizes SSE. */
+/** Proxies one question to an OpenAI-compatible Chat Completions endpoint (via the OpenAI SDK) and normalizes SSE. */
 export async function handleAsk(env: Env, input: AskRequest, signal?: AbortSignal): Promise<Response> {
   if (!isAiConfigured(env)) return errorJson('AI 服务未配置', 503);
 
@@ -238,107 +244,59 @@ export async function handleAsk(env: Env, input: AskRequest, signal?: AbortSigna
   if (image && 'error' in image) return errorJson(image.error, image.status);
   const imageDataUrl = image ? image.dataUrl : null;
 
-  const endpoint = resolveChatEndpoint(env.AI_BASE_URL ?? '');
-  let upstream: Response;
+  const client = new OpenAI({
+    apiKey: env.AI_API_KEY ?? '',
+    baseURL: resolveChatBaseUrl(env.AI_BASE_URL ?? ''),
+    maxRetries: 0,
+  });
+
+  let completion: Stream<ChatCompletionChunk>;
   try {
-    upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.AI_API_KEY ?? ''}`,
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-      },
-      body: JSON.stringify({
-        model: env.AI_MODEL,
+    completion = await client.chat.completions.create(
+      {
+        model: env.AI_MODEL ?? '',
         stream: true,
-        messages: buildUpstreamMessages(input, imageDataUrl),
-      }),
-      signal,
-    });
+        messages: buildUpstreamMessages(input, imageDataUrl) as unknown as ChatCompletionMessageParam[],
+      },
+      { signal },
+    );
   } catch (error: unknown) {
-    const name = (error as { name?: string } | null)?.name;
-    if (name === 'AbortError') return errorJson('已取消', 499);
-    return errorJson('无法连接 AI 服务', 502);
+    const mapped = mapUpstreamError(error);
+    return errorJson(mapped.message, mapped.status);
   }
 
-  if (!upstream.ok) {
-    try {
-      await upstream.text();
-    } catch {
-      // ignore upstream body read errors
-    }
-    return errorJson(extractErrorMessage(upstream.status), 502);
-  }
-
-  const contentType = upstream.headers.get('content-type') ?? '';
-  if (!contentType.includes('text/event-stream') || !upstream.body) {
-    try {
-      const data = (await upstream.json()) as { choices?: Array<{ message?: { content?: string } }> };
-      const content = data.choices?.[0]?.message?.content ?? '';
-      if (typeof content === 'string' && content) return sseTextResponse(content);
-    } catch {
-      // fall through to error
-    }
-    return errorJson('AI 服务返回了无法解析的响应', 502);
-  }
-
-  const upstreamBody = upstream.body;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const encoder = new TextEncoder();
-      const decoder = new TextDecoder();
-      const reader = upstreamBody.getReader();
-      let buffer = '';
-      const send = (payload: unknown) => {
-        controller.enqueue(encoder.encode(sseEvent(payload)));
-      };
+      const send = (payload: unknown) => controller.enqueue(encoder.encode(sseEvent(payload)));
       try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let newline = buffer.indexOf('\n');
-          while (newline >= 0) {
-            const line = buffer.slice(0, newline).trim();
-            buffer = buffer.slice(newline + 1);
-            newline = buffer.indexOf('\n');
-            if (!line.startsWith('data:')) continue;
-            const raw = line.slice(5).trim();
-            if (!raw || raw === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(raw) as {
-                choices?: Array<{ delta?: { content?: unknown }; message?: { content?: unknown } }>;
-                error?: unknown;
-              };
-              if (parsed.error) {
-                send({ error: 'AI 服务返回错误' });
-                continue;
-              }
-              const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content;
-              if (typeof delta === 'string' && delta) send({ delta });
-            } catch {
-              // ignore malformed upstream chunks
-            }
-          }
+        for await (const chunk of completion) {
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (typeof delta === 'string' && delta) send({ delta });
         }
         send({ done: true });
       } catch {
-        // client disconnected or upstream read error; close quietly
-      } finally {
-        try {
-          await reader.cancel();
-        } catch {
-          // ignore
+        if (!signal?.aborted) {
+          try {
+            send({ error: 'AI 流式响应中断' });
+          } catch {
+            // controller already closed
+          }
         }
+      } finally {
         try {
           controller.close();
         } catch {
-          // ignore
+          // already closed
         }
       }
     },
     cancel() {
-      void upstreamBody.cancel();
+      try {
+        completion.controller.abort();
+      } catch {
+        // already aborted
+      }
     },
   });
 

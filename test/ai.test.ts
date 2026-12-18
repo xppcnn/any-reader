@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_BODY_CHARS, resolveChatEndpoint, validateAskInput } from '../src/worker/ai';
+import { MAX_BODY_CHARS, resolveChatBaseUrl, validateAskInput } from '../src/worker/ai';
 import { FakeD1 } from './helpers/fake-d1';
 import { FakeR2Bucket } from './helpers/fake-r2';
 import { loginCookie, makeEnv, requestWithCookie } from './helpers/test-env';
@@ -34,13 +34,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('resolveChatEndpoint', () => {
+describe('resolveChatBaseUrl', () => {
   it('accepts both a base URL and a full chat completions URL', () => {
-    expect(resolveChatEndpoint('https://opencode.ai/inference/openai/v1/chat/completions')).toBe(
-      'https://opencode.ai/inference/openai/v1/chat/completions',
+    expect(resolveChatBaseUrl('https://opencode.ai/inference/openai/v1/chat/completions')).toBe(
+      'https://opencode.ai/inference/openai/v1',
     );
-    expect(resolveChatEndpoint('https://opencode.ai/inference/openai/v1/')).toBe(
-      'https://opencode.ai/inference/openai/v1/chat/completions',
+    expect(resolveChatBaseUrl('https://opencode.ai/inference/openai/v1/')).toBe(
+      'https://opencode.ai/inference/openai/v1',
     );
   });
 });
@@ -123,7 +123,7 @@ describe('POST /api/ai/ask', () => {
     expect(fn).toHaveBeenCalledTimes(1);
     const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(AI_ENV.AI_BASE_URL);
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer sk-test');
     const payload = JSON.parse(String(init.body)) as { model: string; stream: boolean; messages: Array<{ role: string; content: unknown }> };
     expect(payload.model).toBe('deepseek-v4.1-flash');
     expect(payload.stream).toBe(true);
@@ -188,12 +188,12 @@ describe('POST /api/ai/ask', () => {
     expect(big.status).toBe(413);
   });
 
-  it('handles upstream failures and non-stream JSON responses', async () => {
+  it('maps upstream 401 failures and network errors', async () => {
     const env = askEnv();
     const cookie = await loginCookie(env);
     const body = JSON.stringify({ docPath: 'book/a.md', targetType: 'text', quote: '原文', question: '问' });
 
-    mockUpstream('{"error":"bad key"}', 401, 'application/json');
+    mockUpstream('{\"error\":\"bad key\"}', 401, 'application/json');
     const unauthorized = await requestWithCookie(env, cookie, '/api/ai/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -202,16 +202,14 @@ describe('POST /api/ai/ask', () => {
     expect(unauthorized.status).toBe(502);
     await expect(unauthorized.json()).resolves.toEqual({ error: 'AI 服务鉴权失败，请检查 Worker Secret AI_API_KEY' });
 
-    mockUpstream('{"choices":[{"message":{"content":"单次回复"}}]}', 200, 'application/json');
-    const jsonReply = await requestWithCookie(env, cookie, '/api/ai/ask', {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network down'); }));
+    const offline = await requestWithCookie(env, cookie, '/api/ai/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
     });
-    expect(jsonReply.status).toBe(200);
-    const text = await jsonReply.text();
-    expect(text).toContain('data: {"delta":"单次回复"}');
-    expect(text).toContain('data: {"done":true}');
+    expect(offline.status).toBe(502);
+    await expect(offline.json()).resolves.toEqual({ error: '无法连接 AI 服务' });
   });
 
   it('exposes AI capability flags on /api/auth/me only when configured', async () => {
