@@ -3496,23 +3496,6 @@ mark.reader-highlight.is-flash {
     transform: translate3d(-12px, -50%, 0) scale(0.92);
   }
 
-  .radial-hub-dot {
-    position: absolute;
-    top: 10px;
-    right: 8px;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--color-accent);
-    transition:
-      opacity 140ms ease,
-      transform 140ms ease;
-  }
-  .radial-root.is-open .radial-hub-dot {
-    opacity: 0;
-    transform: scale(0);
-  }
-
   .radial-hub-glyph {
     position: absolute;
     display: inline-grid;
@@ -3547,7 +3530,6 @@ mark.reader-highlight.is-flash {
   .radial-circle,
   .radial-label,
   .radial-hub,
-  .radial-hub-dot,
   .radial-hub-glyph {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;

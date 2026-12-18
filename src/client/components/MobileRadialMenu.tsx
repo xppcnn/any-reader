@@ -245,7 +245,6 @@ export function MobileRadialMenu({ items, hidden = false }: MobileRadialMenuProp
         onPointerCancel={finishDrag}
         onClick={handleHubClick}
       >
-        <span className="radial-hub-dot" aria-hidden="true" />
         <span className="radial-hub-glyph radial-hub-glyph-closed" aria-hidden="true">
           <ChevronLeft size={17} strokeWidth={2.2} />
         </span>
