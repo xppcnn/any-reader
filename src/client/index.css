@@ -3180,3 +3180,20 @@ mark.reader-highlight.is-flash {
     animation: none;
   }
 }
+
+/* current-book header in the document tree */
+.tree-book {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  color: var(--color-text);
+  font: 600 14px/1.45 var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tree-book .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

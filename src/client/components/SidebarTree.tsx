@@ -18,6 +18,15 @@ export interface SidebarTreeProps {
   onUnauthorized?: () => void;
 }
 
+/** Sidebar tree only shows the book that owns the active document (folder = book, root .md = single-file book). */
+export function bookScopeFor(activePath: string | null): { prefix: string; bookName: string | null; singleFile: boolean } {
+  if (!activePath) return { prefix: '', bookName: null, singleFile: false };
+  const slash = activePath.indexOf('/');
+  if (slash < 0) return { prefix: '', bookName: null, singleFile: true };
+  const bookName = activePath.slice(0, slash);
+  return { prefix: `${bookName}/`, bookName, singleFile: false };
+}
+
 export function SidebarTree({ activePath, onSelectFile, onUnauthorized }: SidebarTreeProps) {
   const [entries, setEntries] = useState<Record<string, TreeEntry>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -68,19 +77,21 @@ export function SidebarTree({ activePath, onSelectFile, onUnauthorized }: Sideba
     [onUnauthorized],
   );
 
+  const scope = bookScopeFor(activePath);
+  const scopePrefix = scope.prefix;
+
   useEffect(() => {
-    load('');
-  }, [load]);
+    load(scopePrefix);
+  }, [load, scopePrefix]);
 
   useEffect(() => {
     if (!activePath) return;
     const parts = activePath.split('/');
     parts.pop();
     const toOpen: string[] = [];
-    let prefix = '';
-    for (const part of parts) {
-      prefix += `${part}/`;
-      toOpen.push(prefix);
+    const scopeDepth = scopePrefix.split('/').filter(Boolean).length;
+    for (let index = scopeDepth; index < parts.length; index += 1) {
+      toOpen.push(`${parts.slice(0, index + 1).join('/')}/`);
     }
     if (toOpen.length === 0) return;
     setExpanded((prev) => {
@@ -97,7 +108,7 @@ export function SidebarTree({ activePath, onSelectFile, onUnauthorized }: Sideba
     for (const item of toOpen) {
       if (!entriesRef.current[item] && !inflight.current.has(item)) load(item);
     }
-  }, [activePath, load]);
+  }, [activePath, load, scopePrefix]);
 
   const toggleFolder = (path: string) => {
     setExpanded((prev) => {
@@ -115,9 +126,11 @@ export function SidebarTree({ activePath, onSelectFile, onUnauthorized }: Sideba
     const depthClass = `depth-${Math.min(depth, 2)}`;
     const isRootInitialLoading =
       entry.status === 'loading' && entry.folders.length === 0 && entry.files.length === 0;
+    const folders = scope.singleFile ? [] : entry.folders;
+    const files = scope.singleFile ? entry.files.filter((file) => file.path === activePath) : entry.files;
     return (
       <>
-        {entry.folders.map((folder) => {
+        {folders.map((folder) => {
           const isOpen = expanded.has(folder.path);
           return (
             <div key={folder.path} className="tree-group">
@@ -147,7 +160,7 @@ export function SidebarTree({ activePath, onSelectFile, onUnauthorized }: Sideba
             </div>
           );
         })}
-        {entry.files.map((file) => {
+        {files.map((file) => {
           const active = file.path === activePath;
           return (
             <button
@@ -181,7 +194,16 @@ export function SidebarTree({ activePath, onSelectFile, onUnauthorized }: Sideba
 
   return (
     <nav className="tree" aria-label="文档目录">
-      {renderBranch('', 0)}
+      {scope.bookName ? (
+        <div className="tree-book" title={scope.bookName}>
+          <span className="twist" aria-hidden="true" />
+          <span className="ico">
+            <FolderOpen size={15} aria-hidden="true" />
+          </span>
+          <span className="label">{scope.bookName}</span>
+        </div>
+      ) : null}
+      {renderBranch(scopePrefix, 0)}
     </nav>
   );
 }
