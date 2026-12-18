@@ -22,6 +22,8 @@ import {
   validateAnnotationCreate,
   validateAnnotationUpdate,
 } from './annotations';
+import { handleAsk, isAiConfigured, MAX_BODY_CHARS, validateAskInput } from './ai';
+import { createQaHistory, deleteQaHistory, listQaHistory, parseQaLimit, validateQaInput } from './qa';
 import { isValidKey, isValidPrefix } from '../shared/path';
 import './env';
 
@@ -30,7 +32,8 @@ export const app = new Hono<{ Bindings: Env }>();
 app.get('/api/auth/me', async (c) => {
   const { ok, username } = await isAuthenticated(c.req.raw, c.env);
   if (!ok) return c.json({ authenticated: false });
-  return c.json({ authenticated: true, username, role: 'owner' });
+  const ai = isAiConfigured(c.env);
+  return c.json({ authenticated: true, username, role: 'owner', features: { ai, aiVision: ai } });
 });
 
 app.post('/api/auth/login', async (c) => {
@@ -194,6 +197,48 @@ app.delete('/api/annotations/:id', requireOwner, async (c) => {
   if (!id || id.length > 80) return c.json({ error: '非法摘录 ID' }, 400);
   await deleteAnnotation(c.env, id);
   return c.json({ ok: true });
+});
+
+app.get('/api/qa', requireOwner, async (c) => {
+  const path = c.req.query('path') ?? '';
+  if (!isValidKey(path)) return c.json({ error: '非法文件路径' }, 400);
+  const limit = parseQaLimit(c.req.query('limit'));
+  const entries = await listQaHistory(c.env, path, limit);
+  return c.json({ entries });
+});
+
+app.post('/api/qa', requireOwner, async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: '请求体格式错误' }, 400);
+  }
+  const parsed = validateQaInput(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const entry = await createQaHistory(c.env, parsed.value);
+  return c.json({ entry }, 201);
+});
+
+app.delete('/api/qa/:id', requireOwner, async (c) => {
+  const id = c.req.param('id');
+  if (!id || id.length > 80) return c.json({ error: '非法问答 ID' }, 400);
+  await deleteQaHistory(c.env, id);
+  return c.json({ ok: true });
+});
+
+app.post('/api/ai/ask', requireOwner, async (c) => {
+  const raw = await c.req.text();
+  if (raw.length > MAX_BODY_CHARS) return c.json({ error: '请求体过大' }, 413);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return c.json({ error: '请求体格式错误' }, 400);
+  }
+  const parsed = validateAskInput(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  return handleAsk(c.env, parsed.value, c.req.raw.signal);
 });
 
 app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404));

@@ -151,7 +151,12 @@ describe('GET /api/auth/me', () => {
     const cookie = await loginCookie();
     const res = await app.request('http://localhost/api/auth/me', { headers: { Cookie: cookie } }, BASE_ENV);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ authenticated: true, username: 'owner', role: 'owner' });
+    await expect(res.json()).resolves.toEqual({
+      authenticated: true,
+      username: 'owner',
+      role: 'owner',
+      features: { ai: false, aiVision: false },
+    });
   });
 
   it('returns authenticated:false for an expired session cookie', async () => {

@@ -1,12 +1,13 @@
 import { BookOpen, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Annotation } from '../shared/types';
+import type { Annotation, AnnotationQAEntry } from '../shared/types';
 import type { SelectionPayload } from './annotations/selection';
 import { isValidKey } from '../shared/path';
 import {
   ApiRequestError,
   createAnnotation as createAnnotationApi,
+  createQaEntry,
   deleteAnnotation as deleteAnnotationApi,
   fetchAllProgress,
   fetchAnnotations,
@@ -21,8 +22,10 @@ import { resolveFirstDoc } from './bookshelf';
 import { AnnotationBubble } from './components/AnnotationBubble';
 import { AnnotationsPanel } from './components/AnnotationsPanel';
 import { GlobalAnnotationsView } from './components/GlobalAnnotationsView';
-import { ImageActions, type ImageCollectInput } from './components/ImageActions';
+import { ImageActions, type ImageAskInput, type ImageCollectInput } from './components/ImageActions';
 import { SelectionActionBar } from './components/SelectionActionBar';
+import { AskPanel } from './components/AskPanel';
+import { buildImageAskTarget, contextFromPdfPage, contextFromTextSelection, type AskTarget } from './ai/context';
 import { Bookshelf } from './components/Bookshelf';
 import { LoginView } from './components/LoginView';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -89,6 +92,9 @@ export default function App() {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [unresolvedIds, setUnresolvedIds] = useState<Set<string>>(() => new Set());
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [askTarget, setAskTarget] = useState<AskTarget | null>(null);
+  const [askSession, setAskSession] = useState(0);
   const [shelfAnnotations, setShelfAnnotations] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; left: number } | null>(null);
@@ -129,8 +135,10 @@ export default function App() {
         if (cancelled) return;
         if (me.authenticated) {
           setUsername(me.username ?? 'owner');
+          setAiEnabled(Boolean(me.features?.ai));
           setAuth('authenticated');
         } else {
+          setAiEnabled(false);
           setAuth('unauthenticated');
         }
       })
@@ -250,6 +258,7 @@ export default function App() {
       throw new Error('登录会话未能保存：请确认通过 HTTPS 或 localhost / 局域网地址访问');
     }
     setUsername(me.username ?? loginUsername);
+    setAiEnabled(Boolean(me.features?.ai));
     const loc = parseReaderLocation(window.location.search, window.location.hash);
     setDocPath(loc.file);
     setDocHash(loc.hash);
@@ -298,6 +307,7 @@ export default function App() {
     setAnnotationsOpen(false);
     setBubble(null);
     setUnresolvedIds(new Set());
+    setAskTarget(null);
   }, [docPath]);
 
   useEffect(() => {
@@ -442,6 +452,93 @@ export default function App() {
     setBubble(null);
   }, []);
 
+  const openAsk = useCallback((target: AskTarget) => {
+    setAskTarget(target);
+    setAskSession((value) => value + 1);
+    setAnnotationsOpen(false);
+    setTocOpen(false);
+    setDrawer(null);
+    setBubble(null);
+  }, []);
+
+  const closeAsk = useCallback(() => setAskTarget(null), []);
+
+  const handleAskSelection = useCallback(
+    (payload: SelectionPayload) => {
+      if (!docPath || !docKind || docKind === 'unsupported') return;
+      openAsk(contextFromTextSelection(payload, docPath, docKind));
+    },
+    [docKind, docPath, openAsk],
+  );
+
+  const handleAskImage = useCallback(
+    (input: ImageAskInput) => {
+      void buildImageAskTarget(input)
+        .then((target) => openAsk(target))
+        .catch((error: unknown) => notify(error instanceof Error && error.message ? error.message : '无法读取这张图片'));
+    },
+    [notify, openAsk],
+  );
+
+  const handleAskPdfPage = useCallback(
+    (input: { page: number; imageDataUrl: string; pageText: string }) => {
+      openAsk(contextFromPdfPage(input.page, input.imageDataUrl, input.pageText));
+    },
+    [openAsk],
+  );
+
+  const handleAutoSaveQa = useCallback(
+    async ({ target, question, answer }: { target: AskTarget; question: string; answer: string }) => {
+      if (!docPath) return;
+      await createQaEntry({
+        docPath,
+        targetType: target.targetType,
+        blockAnchor: target.blockAnchor,
+        startOffset: target.startOffset,
+        endOffset: target.endOffset,
+        quote: target.quote,
+        assetKey: target.assetKey,
+        question,
+        answer,
+      });
+    },
+    [docPath],
+  );
+
+  const handleSaveQaToExcerpt = useCallback(
+    async (turns: AnnotationQAEntry[], target: AskTarget) => {
+      if (!docPath || !docKind || docKind === 'unsupported') return;
+      const existing = annotations.find((item) =>
+        target.targetType === 'text'
+          ? item.targetType === 'text' &&
+            item.blockAnchor === target.blockAnchor &&
+            item.startOffset === target.startOffset &&
+            item.endOffset === target.endOffset
+          : item.assetKey === target.assetKey && item.targetType === target.targetType,
+      );
+      if (existing) {
+        const updated = await updateAnnotationApi(existing.id, { qa: [...existing.qa, ...turns] });
+        setAnnotations((prev) => prev.map((item) => (item.id === existing.id ? updated : item)));
+        return;
+      }
+      const created = await createAnnotationApi({
+        docPath,
+        docKind,
+        targetType: target.targetType,
+        blockAnchor: target.blockAnchor,
+        startOffset: target.startOffset,
+        endOffset: target.endOffset,
+        quote: target.quote,
+        prefix: target.prefix,
+        suffix: target.suffix,
+        assetKey: target.assetKey,
+        qa: turns,
+      });
+      setAnnotations((prev) => [created, ...prev]);
+    },
+    [annotations, docKind, docPath],
+  );
+
   if (auth === 'loading') {
     return <div className="boot-screen">正在验证登录状态…</div>;
   }
@@ -535,6 +632,8 @@ export default function App() {
           docPath={docPath}
           annotations={annotations}
           onAnnotationClick={handleAnnotationClick}
+          aiEnabled={aiEnabled}
+          onAskPage={handleAskPdfPage}
           onReady={handlePdfReady}
           onInfo={setPdfInfo}
           onController={handlePdfController}
@@ -622,6 +721,8 @@ export default function App() {
             <SelectionActionBar
               docKind={docKind}
               onCreate={handleCreateSelection}
+              askEnabled={aiEnabled}
+              onAsk={handleAskSelection}
               onToast={notify}
               onError={notify}
             />
@@ -630,6 +731,8 @@ export default function App() {
             <ImageActions
               annotations={annotations}
               onCollect={handleCollectImage}
+              aiEnabled={aiEnabled}
+              onAsk={handleAskImage}
               onToast={notify}
               onError={notify}
             />
@@ -667,6 +770,19 @@ export default function App() {
           ) : (
             <TocPanel toc={toc} onClose={() => setTocOpen(false)} />
           )
+        ) : null}
+
+        {askTarget ? (
+          <AskPanel
+            key={askSession}
+            target={askTarget}
+            docPath={docPath}
+            onClose={closeAsk}
+            onToast={notify}
+            onAutoSave={handleAutoSaveQa}
+            onSaveToExcerpt={handleSaveQaToExcerpt}
+            onUnauthorized={handleUnauthorized}
+          />
         ) : null}
 
         {drawer ? (

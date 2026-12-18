@@ -1,4 +1,4 @@
-import { Copy, Highlighter } from 'lucide-react';
+import { Copy, Highlighter, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { ProgressKind } from '../../shared/types';
@@ -7,6 +7,8 @@ import { prefersBottomActionBar, readSelection, type SelectionInfo, type Selecti
 export interface SelectionActionBarProps {
   docKind: ProgressKind;
   onCreate: (payload: SelectionPayload) => Promise<void> | void;
+  askEnabled?: boolean;
+  onAsk?: (payload: SelectionPayload) => void;
   onToast?: (message: string) => void;
   onError?: (message: string) => void;
 }
@@ -21,7 +23,7 @@ function isInsideBar(node: Node | null): boolean {
  * Desktop: compact ink toolbar floating beside the selection.
  * Touch / narrow screens: bottom-docked action bar that avoids the native selection menu.
  */
-export function SelectionActionBar({ docKind, onCreate, onToast, onError }: SelectionActionBarProps) {
+export function SelectionActionBar({ docKind, onCreate, askEnabled = false, onAsk, onToast, onError }: SelectionActionBarProps) {
   const [info, setInfo] = useState<SelectionInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -206,6 +208,23 @@ export function SelectionActionBar({ docKind, onCreate, onToast, onError }: Sele
         <Highlighter size={16} aria-hidden="true" />
         {busy ? '收藏中…' : '收藏'}
       </button>
+      {askEnabled && onAsk ? (
+        <>
+          <span className="selection-bar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="selection-bar-btn selection-bar-ask"
+            onClick={() => {
+              const payload = info.payload;
+              clearSelection();
+              onAsk(payload);
+            }}
+          >
+            <Sparkles size={16} aria-hidden="true" />
+            问 AI
+          </button>
+        </>
+      ) : null}
       <span className="selection-bar-sep" aria-hidden="true" />
       <button type="button" className="selection-bar-btn" onClick={handleCopy}>
         <Copy size={16} aria-hidden="true" />

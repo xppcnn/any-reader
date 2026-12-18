@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Download, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, Image as ImageIcon, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent, RefObject } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -26,10 +26,18 @@ export interface PdfController {
   gotoPage: (page: number) => void;
 }
 
+export interface PdfAskPageInput {
+  page: number;
+  imageDataUrl: string;
+  pageText: string;
+}
+
 export interface PdfViewerProps {
   docPath: string;
   annotations?: Annotation[];
   onAnnotationClick?: (annotation: Annotation, element: HTMLElement) => void;
+  aiEnabled?: boolean;
+  onAskPage?: (input: PdfAskPageInput) => void;
   onReady?: () => void;
   onInfo?: (info: PdfInfo) => void;
   onController?: (controller: PdfController | null) => void;
@@ -155,6 +163,8 @@ export function PdfViewer({
   docPath,
   annotations = EMPTY_ANNOTATIONS,
   onAnnotationClick,
+  aiEnabled = false,
+  onAskPage,
   onReady,
   onInfo,
   onController,
@@ -383,6 +393,37 @@ export function PdfViewer({
     [doc],
   );
 
+  const askCurrentPage = useCallback(async () => {
+    if (!onAskPage || !doc) return;
+    const pageNumber = currentPage;
+    const scroller = findScroller();
+    const capture = () =>
+      scroller?.querySelector<HTMLCanvasElement>(`[data-pdf-page="${pageNumber}"] canvas.pdf-canvas`) ?? null;
+    let canvas = capture();
+    if (!canvas && scroller) {
+      scrollToPageNumber(scroller, pageNumber);
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      canvas = capture();
+    }
+    if (!canvas) return;
+    const maxSide = 1536;
+    const scale = Math.min(1, maxSide / Math.max(canvas.width || 1, canvas.height || 1));
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, Math.round((canvas.width || 1) * scale));
+    off.height = Math.max(1, Math.round((canvas.height || 1) * scale));
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(canvas, 0, 0, off.width, off.height);
+    const imageDataUrl = off.toDataURL('image/jpeg', 0.82);
+    let pageText = '';
+    try {
+      pageText = await loadPageText(pageNumber);
+    } catch {
+      pageText = '';
+    }
+    onAskPage({ page: pageNumber, imageDataUrl, pageText });
+  }, [currentPage, doc, loadPageText, onAskPage]);
+
   const jumpToMatch = useCallback((list: PdfTextMatch[], index: number) => {
     const match = list[index];
     const scroller = findScroller();
@@ -599,6 +640,17 @@ export function PdfViewer({
             }}
           />
           <span className="pdf-page-total">/ {doc.numPages}</span>
+          {aiEnabled && onAskPage ? (
+            <button
+              className="btn-ghost pdf-ask-btn"
+              type="button"
+              title="问本页图"
+              onClick={() => void askCurrentPage()}
+            >
+              <ImageIcon size={15} aria-hidden="true" />
+              问本页图
+            </button>
+          ) : null}
           <button
             className="icon-btn"
             type="button"

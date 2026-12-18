@@ -202,3 +202,84 @@ export async function deleteAnnotation(id: string): Promise<void> {
   });
   if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
 }
+
+import type { AskRequest, QaCreateRequest, QaCreateResponse, QaHistoryEntry, QaListResponse } from '../shared/types';
+
+export async function fetchQaHistory(path: string, limit = 50): Promise<QaHistoryEntry[]> {
+  const params = new URLSearchParams({ path, limit: String(limit) });
+  const res = await request(`/api/qa?${params.toString()}`, { credentials: 'same-origin' });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return ((await res.json()) as QaListResponse).entries;
+}
+
+export async function createQaEntry(body: QaCreateRequest): Promise<QaHistoryEntry> {
+  const res = await request('/api/qa', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return ((await res.json()) as QaCreateResponse).entry;
+}
+
+export async function deleteQaEntry(id: string): Promise<void> {
+  const res = await request(`/api/qa/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'same-origin' });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+}
+
+export interface AskStreamHandlers {
+  onDelta: (text: string) => void;
+  onError?: (message: string) => void;
+  onDone?: () => void;
+}
+
+/** Calls POST /api/ai/ask and consumes the normalized SSE delta stream. */
+export async function askAi(body: AskRequest, handlers: AskStreamHandlers, signal?: AbortSignal): Promise<void> {
+  const res = await request('/api/ai/ask', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  if (!res.body) throw new ApiRequestError('AI 响应为空', 0);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const processLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const raw = trimmed.slice(5).trim();
+    if (!raw) return;
+    try {
+      const event = JSON.parse(raw) as { delta?: unknown; done?: unknown; error?: unknown };
+      if (typeof event.error === 'string' && event.error) handlers.onError?.(event.error);
+      else if (typeof event.delta === 'string') handlers.onDelta(event.delta);
+      else if (event.done === true) handlers.onDone?.();
+    } catch {
+      // ignore malformed SSE events
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        processLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf('\n');
+      }
+    }
+    if (buffer) processLine(buffer);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // already released
+    }
+  }
+}

@@ -34,9 +34,24 @@ export interface AnnotationRow {
  * Minimal in-memory D1 stand-in covering the statements used by the progress and annotations APIs.
  * It matches statements by their leading SQL shape instead of parsing SQL.
  */
+export interface QaRow {
+  id: string;
+  doc_path: string;
+  target_type: string;
+  block_anchor: string;
+  start_offset: number;
+  end_offset: number;
+  quote: string;
+  asset_key: string;
+  question: string;
+  answer: string;
+  created_at: number;
+}
+
 export class FakeD1 {
   readonly rows = new Map<string, Row>();
   readonly annotations: AnnotationRow[] = [];
+  readonly qa: QaRow[] = [];
   calls: string[] = [];
 
   prepare(sql: string): FakeD1Statement {
@@ -74,6 +89,15 @@ class FakeD1Statement {
 
   async all<T>(): Promise<{ results: T[] }> {
     this.db.calls.push(this.sql);
+    if (this.sql.includes('FROM qa_history WHERE doc_path = ?')) {
+      const path = String(this.args[0] ?? '');
+      const limit = Number(this.args[1] ?? 50);
+      const list = this.db.qa
+        .filter((row) => row.doc_path === path)
+        .sort((a, b) => b.created_at - a.created_at)
+        .slice(0, limit);
+      return { results: list.map((row) => ({ ...row }) as unknown as T) };
+    }
     if (this.sql.includes('FROM annotations WHERE doc_path = ?')) {
       const path = String(this.args[0] ?? '');
       const limit = Number(this.args[1] ?? 1000);
@@ -98,6 +122,18 @@ class FakeD1Statement {
 
   async run(): Promise<{ success: true; meta: { changes: number } }> {
     this.db.calls.push(this.sql);
+    if (this.sql.startsWith('DELETE FROM qa_history')) {
+      const id = String(this.args[0] ?? '');
+      const index = this.db.qa.findIndex((row) => row.id === id);
+      if (index >= 0) this.db.qa.splice(index, 1);
+      return { success: true, meta: { changes: index >= 0 ? 1 : 0 } };
+    }
+    if (this.sql.startsWith('INSERT INTO qa_history')) {
+      const [id, doc_path, target_type, block_anchor, start_offset, end_offset, quote, asset_key, question, answer, created_at] =
+        this.args as [string, string, string, string, number, number, string, string, string, string, number];
+      this.db.qa.push({ id, doc_path, target_type, block_anchor, start_offset, end_offset, quote, asset_key, question, answer, created_at });
+      return { success: true, meta: { changes: 1 } };
+    }
     if (this.sql.startsWith('DELETE FROM annotations')) {
       const id = String(this.args[0] ?? '');
       const index = this.db.annotations.findIndex((row) => row.id === id);

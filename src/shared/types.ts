@@ -22,6 +22,7 @@ export interface MeResponse {
   authenticated: boolean;
   username?: string;
   role?: 'owner';
+  features?: FeatureFlags;
 }
 
 export interface LoginResponse {
@@ -140,4 +141,67 @@ export interface AnnotationCreateResponse {
 
 export interface AnnotationUpdateResponse {
   annotation: Annotation;
+}
+
+export type AskTargetType = 'text' | 'image' | 'mermaid' | 'pdf_page';
+
+export interface FeatureFlags {
+  ai: boolean;
+  aiVision: boolean;
+}
+
+export interface AskHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AskRequest {
+  docPath: string;
+  targetType: AskTargetType;
+  quote?: string;
+  surroundingText?: string;
+  sectionTitle?: string;
+  blockAnchor?: string;
+  startOffset?: number;
+  endOffset?: number;
+  assetKey?: string;
+  imageKey?: string;
+  imageDataUrl?: string;
+  mermaidSource?: string;
+  question: string;
+  history?: AskHistoryMessage[];
+}
+
+export interface QaHistoryEntry {
+  id: string;
+  docPath: string;
+  targetType: AnnotationTargetType;
+  blockAnchor: string;
+  startOffset: number;
+  endOffset: number;
+  quote: string;
+  assetKey: string;
+  question: string;
+  answer: string;
+  createdAt: number;
+}
+
+export interface QaCreateRequest {
+  docPath: string;
+  targetType?: AnnotationTargetType;
+  blockAnchor?: string;
+  startOffset?: number;
+  endOffset?: number;
+  quote?: string;
+  assetKey?: string;
+  question: string;
+  answer: string;
+}
+
+export interface QaListResponse {
+  entries: QaHistoryEntry[];
+}
+
+export interface QaCreateResponse {
+  entry: QaHistoryEntry;
 }

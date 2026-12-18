@@ -1,4 +1,4 @@
-import { Bookmark, Check, Maximize2, Minus, Plus, X } from 'lucide-react';
+import { Bookmark, Check, Maximize2, Minus, Plus, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Annotation, AnnotationTargetType } from '../../shared/types';
 
@@ -13,9 +13,15 @@ export interface ImageCollectInput {
   quote: string;
 }
 
+export interface ImageAskInput extends ImageCollectInput {
+  element: Element;
+}
+
 export interface ImageActionsProps {
   annotations: Annotation[];
   onCollect: (input: ImageCollectInput) => Promise<void> | void;
+  aiEnabled?: boolean;
+  onAsk?: (input: ImageAskInput) => void;
   onToast: (message: string) => void;
   onError: (message: string) => void;
 }
@@ -59,7 +65,7 @@ function isCoarsePointer(): boolean {
   }
 }
 
-export function ImageActions({ annotations, onCollect, onToast, onError }: ImageActionsProps) {
+export function ImageActions({ annotations, onCollect, aiEnabled = false, onAsk, onToast, onError }: ImageActionsProps) {
   const [hover, setHover] = useState<{ info: TargetInfo; rect: DOMRect } | null>(null);
   const [sheet, setSheet] = useState<TargetInfo | null>(null);
   const [lightbox, setLightbox] = useState<TargetInfo | null>(null);
@@ -209,9 +215,25 @@ export function ImageActions({ annotations, onCollect, onToast, onError }: Image
           aria-label="图片操作"
           style={{
             top: Math.max(8, hover.rect.top + 8),
-            left: Math.max(8, Math.min(window.innerWidth - 116, hover.rect.right - 108)),
+            left: Math.max(8, Math.min(window.innerWidth - 148, hover.rect.right - 140)),
           }}
         >
+          {aiEnabled && onAsk ? (
+            <button
+              type="button"
+              className="image-actions-btn image-actions-ask"
+              aria-label="问 AI"
+              title="问 AI"
+              onClick={() => {
+                const info = hoverInfo;
+                hoverRef.current = null;
+                setHover(null);
+                onAsk({ ...info, element: info.element });
+              }}
+            >
+              <Sparkles size={15} aria-hidden="true" />
+            </button>
+          ) : null}
           <button
             type="button"
             className="image-actions-btn"
@@ -253,6 +275,20 @@ export function ImageActions({ annotations, onCollect, onToast, onError }: Image
               </div>
             </div>
             <div className="image-sheet-actions">
+              {aiEnabled && onAsk ? (
+                <button
+                  type="button"
+                  className="image-sheet-action"
+                  onClick={() => {
+                    const info = sheet;
+                    setSheet(null);
+                    onAsk({ ...info, element: info.element });
+                  }}
+                >
+                  <Sparkles size={20} aria-hidden="true" />
+                  问 AI
+                </button>
+              ) : null}
               <button type="button" className="image-sheet-action" onClick={() => void collect(sheet)} disabled={busy}>
                 {sheetCollected ? <Check size={20} aria-hidden="true" /> : <Bookmark size={20} aria-hidden="true" />}
                 {sheetCollected ? '已收藏' : '收藏此图'}
@@ -279,6 +315,20 @@ export function ImageActions({ annotations, onCollect, onToast, onError }: Image
                 <Plus size={17} aria-hidden="true" />
               </button>
               <span style={{ flex: 1 }} />
+              {aiEnabled && onAsk ? (
+                <button
+                  type="button"
+                  className="btn-ghost image-lightbox-ask"
+                  onClick={() => {
+                    const info = lightbox;
+                    setLightbox(null);
+                    onAsk({ ...info, element: info.element });
+                  }}
+                >
+                  <Sparkles size={15} aria-hidden="true" />
+                  问这张图
+                </button>
+              ) : null}
               {lightbox.targetType === 'image' ? (
                 <a
                   className="icon-btn"
