@@ -1,5 +1,6 @@
 import { ArrowUp, Bookmark, Copy, History, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import type { AnnotationQAEntry, QaHistoryEntry } from '../../shared/types';
 import { ApiRequestError, askAi, deleteQaEntry, fetchQaHistory } from '../api';
 import { renderAnswerHtml } from '../ai/answer-markdown';
@@ -24,6 +25,16 @@ const TEXT_PROMPTS = ['解释这段', '举个例子', '翻译', '提炼要点'];
 const IMAGE_PROMPTS = ['讲讲这张图', '按步骤拆解', '结合上下文解释', '提取图中文字'];
 const FULL_SUMMARY_LABEL = '总结全文';
 const FULL_SUMMARY_QUESTION = '请总结这篇文档的核心内容、关键观点与实用要点。';
+const DISMISS_DISTANCE_PX = 90;
+const DISMISS_FLICK_MIN_PX = 40;
+const DISMISS_FLICK_VELOCITY = 0.55;
+
+/** Requires a deliberate pull distance or fast downward flick so accidental brushes bounce back. */
+export function shouldDismissSheet(offsetY: number, velocityPxPerMs: number): boolean {
+  if (offsetY <= 0) return false;
+  if (offsetY >= DISMISS_DISTANCE_PX) return true;
+  return offsetY >= DISMISS_FLICK_MIN_PX && velocityPxPerMs >= DISMISS_FLICK_VELOCITY;
+}
 
 function targetKindLabel(target: AskTarget): string {
   if (target.targetType === 'free') return '自由提问';
@@ -47,15 +58,21 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
   const [historyEntries, setHistoryEntries] = useState<QaHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [savingExcerpt, setSavingExcerpt] = useState(false);
+  const [dragOffset, setDragOffset] = useState(0);
+  const [draggingSheet, setDraggingSheet] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const sheetDragRef = useRef<{ pointerId: number; startY: number; lastY: number; lastTime: number; velocity: number } | null>(null);
+  const dismissTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
     if (!coarse) inputRef.current?.focus();
     return () => {
       abortRef.current?.abort();
+      if (dismissTimerRef.current !== null) window.clearTimeout(dismissTimerRef.current);
     };
   }, []);
 
@@ -253,10 +270,76 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
     void sendPrompt(input);
   };
 
+  const handleSheetPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dismissing || event.button !== 0) return;
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
+    if ((event.target as Element | null)?.closest('button')) return;
+    const now = performance.now();
+    sheetDragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      lastY: event.clientY,
+      lastTime: now,
+      velocity: 0,
+    };
+    setDraggingSheet(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleSheetPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = sheetDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const now = performance.now();
+    const dt = Math.max(1, now - drag.lastTime);
+    drag.velocity = (event.clientY - drag.lastY) / dt;
+    drag.lastY = event.clientY;
+    drag.lastTime = now;
+    const dy = event.clientY - drag.startY;
+    setDragOffset(dy >= 0 ? dy : Math.max(-14, dy * 0.18));
+  };
+
+  const finishSheetDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = sheetDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    sheetDragRef.current = null;
+    setDraggingSheet(false);
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // ignore if already released
+    }
+    const dy = event.clientY - drag.startY;
+    if (shouldDismissSheet(dy, drag.velocity)) {
+      setDismissing(true);
+      dismissTimerRef.current = window.setTimeout(() => {
+        dismissTimerRef.current = null;
+        onClose();
+      }, 180);
+    } else {
+      setDragOffset(0);
+    }
+  };
+
+  const sheetStyle: CSSProperties | undefined =
+    dismissing
+      ? { transform: 'translate3d(0, 100%, 0)' }
+      : dragOffset !== 0
+        ? { transform: `translate3d(0, ${Math.round(dragOffset)}px, 0)` }
+        : undefined;
+
   return (
-    <>
-      <div className="ask-panel-backdrop" onClick={onClose} aria-hidden="true" />
-      <aside className="ask-panel" aria-label="AI 伴读">
+    <aside
+      className={`ask-panel${draggingSheet ? ' is-dragging' : ''}${dismissing ? ' is-dismissing' : ''}`}
+      style={sheetStyle}
+      aria-label="AI 伴读"
+    >
+      <div
+        className="ask-panel-drag-zone"
+        onPointerDown={handleSheetPointerDown}
+        onPointerMove={handleSheetPointerMove}
+        onPointerUp={finishSheetDrag}
+        onPointerCancel={finishSheetDrag}
+      >
         <div className="ask-panel-grabber" aria-hidden="true" />
         <header className="ask-panel-head">
           <span className="ask-mark">
@@ -279,6 +362,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
             <X size={17} aria-hidden="true" />
           </button>
         </header>
+      </div>
 
         {historyOpen ? (
           <div className="ask-body ask-history" ref={bodyRef}>
@@ -469,6 +553,5 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
           </>
         )}
       </aside>
-    </>
   );
 }

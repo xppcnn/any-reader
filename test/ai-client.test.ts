@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderAnswerHtml } from '../src/client/ai/answer-markdown';
 import { collectSiblingContext, contextForFreeAsk, contextFromTextSelection, prepareFullDocumentText, sectionTitleFor } from '../src/client/ai/context';
+import { shouldDismissSheet } from '../src/client/components/AskPanel';
 
 describe('renderAnswerHtml', () => {
   it('renders paragraphs, lists, code fences, bold and inline code safely', () => {
@@ -84,5 +85,14 @@ describe('ask context helpers', () => {
 
     const pdfTarget = contextForFreeAsk('book/paper.pdf', null);
     expect(pdfTarget.documentText).toBeUndefined();
+  });
+
+  it('requires a deliberate pull distance or downward flick to dismiss the mobile AI sheet', () => {
+    expect(shouldDismissSheet(20, 0.1)).toBe(false);
+    expect(shouldDismissSheet(89, 0.2)).toBe(false);
+    expect(shouldDismissSheet(90, 0.05)).toBe(true);
+    expect(shouldDismissSheet(45, 0.6)).toBe(true);
+    expect(shouldDismissSheet(30, 0.9)).toBe(false);
+    expect(shouldDismissSheet(-10, 1)).toBe(false);
   });
 });
