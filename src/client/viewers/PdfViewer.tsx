@@ -1,9 +1,17 @@
-import { Download, Minus, Plus, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, RefObject } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { clampZoom, computeFitScale, pageDisplaySize, topVisiblePage, type PageDimensions } from '../pdf/layout';
+import {
+  applySearchHighlights,
+  cycleMatchIndex,
+  findMatchesInPage,
+  type PdfTextMatch,
+  type SearchHighlightRange,
+} from '../pdf/search';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -23,6 +31,8 @@ export interface PdfViewerProps {
   onController?: (controller: PdfController | null) => void;
 }
 
+const EMPTY_HIGHLIGHTS: SearchHighlightRange[] = [];
+
 function findScroller(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.article-scroll');
 }
@@ -34,21 +44,28 @@ function scrollToPageNumber(scroller: HTMLElement, page: number): void {
   scroller.scrollTop = Math.max(0, top);
 }
 
-interface PdfPageCanvasProps {
+interface PdfPageContentProps {
   pdf: PDFDocumentProxy;
   pageNumber: number;
   scale: number;
+  highlights: SearchHighlightRange[];
   onDimensions: (pageNumber: number, dims: PageDimensions) => void;
 }
 
-function PdfPageCanvas({ pdf, pageNumber, scale, onDimensions }: PdfPageCanvasProps) {
+function PdfPageContent({ pdf, pageNumber, scale, highlights, onDimensions }: PdfPageContentProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textLayerRef = useRef<HTMLDivElement | null>(null);
+  const highlightsRef = useRef(highlights);
+  highlightsRef.current = highlights;
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    let task: { cancel: () => void; promise: Promise<void> } | null = null;
+    let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+    let textLayer: InstanceType<typeof pdfjsLib.TextLayer> | null = null;
     setFailed(false);
+    const layerDiv = textLayerRef.current;
+    if (layerDiv) layerDiv.replaceChildren();
 
     void (async () => {
       try {
@@ -58,22 +75,36 @@ function PdfPageCanvas({ pdf, pageNumber, scale, onDimensions }: PdfPageCanvasPr
         onDimensions(pageNumber, { width: natural.width, height: natural.height });
         const viewport = page.getViewport({ scale });
         const canvas = canvasRef.current;
-        if (!canvas) return;
-        const outputScale = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
-        canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
-        const context = canvas.getContext('2d');
-        if (!context) return;
-        const renderTask = page.render({
-          canvas,
-          canvasContext: context,
-          viewport,
-          transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
-        });
-        task = renderTask as unknown as { cancel: () => void; promise: Promise<void> };
-        await task.promise;
+        if (canvas) {
+          const outputScale = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
+          canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
+          canvas.style.width = `${Math.floor(viewport.width)}px`;
+          canvas.style.height = `${Math.floor(viewport.height)}px`;
+          const context = canvas.getContext('2d');
+          if (context) {
+            const task = page.render({
+              canvas,
+              canvasContext: context,
+              viewport,
+              transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
+            });
+            renderTask = task as unknown as { cancel: () => void; promise: Promise<void> };
+            await task.promise;
+          }
+        }
+        if (cancelled) return;
+        if (layerDiv) {
+          layerDiv.style.setProperty('--total-scale-factor', String(scale));
+          layerDiv.style.setProperty('--scale-round-x', '1px');
+          layerDiv.style.setProperty('--scale-round-y', '1px');
+          const textContent = await page.getTextContent();
+          if (cancelled) return;
+          textLayer = new pdfjsLib.TextLayer({ textContentSource: textContent, container: layerDiv, viewport });
+          await textLayer.render();
+          if (cancelled) return;
+          applySearchHighlights(layerDiv, highlightsRef.current);
+        }
       } catch (error) {
         if (cancelled) return;
         const name = (error as { name?: string } | null)?.name;
@@ -85,19 +116,34 @@ function PdfPageCanvas({ pdf, pageNumber, scale, onDimensions }: PdfPageCanvasPr
     return () => {
       cancelled = true;
       try {
-        task?.cancel();
+        renderTask?.cancel();
+      } catch {
+        // ignore cancellation errors
+      }
+      try {
+        textLayer?.cancel();
       } catch {
         // ignore cancellation errors
       }
     };
   }, [pdf, pageNumber, scale, onDimensions]);
 
-  if (failed) return <div className="pdf-page-failed">第 {pageNumber} 页渲染失败</div>;
-  return <canvas ref={canvasRef} className="pdf-canvas" aria-label={`第 ${pageNumber} 页`} />;
+  useEffect(() => {
+    applySearchHighlights(textLayerRef.current, highlights);
+  }, [highlights]);
+
+  return (
+    <div className="pdf-page-content">
+      <canvas ref={canvasRef} className="pdf-canvas" aria-label={`第 ${pageNumber} 页`} />
+      <div ref={textLayerRef} className="textLayer" />
+      {failed ? <div className="pdf-page-failed">第 {pageNumber} 页渲染失败</div> : null}
+    </div>
+  );
 }
 
 export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerProps) {
   const viewerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef: RefObject<HTMLInputElement | null> = useRef<HTMLInputElement | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [baseDims, setBaseDims] = useState<PageDimensions | null>(null);
   const [dims, setDims] = useState<Record<number, PageDimensions>>({});
@@ -108,6 +154,15 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
   const [visible, setVisible] = useState<Set<number>>(() => new Set([1, 2]));
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [queryInput, setQueryInput] = useState('');
+  const [query, setQuery] = useState('');
+  const [matches, setMatches] = useState<PdfTextMatch[]>([]);
+  const [matchIndex, setMatchIndex] = useState(-1);
+  const [searching, setSearching] = useState(false);
+  const searchTokenRef = useRef(0);
+  const textCacheRef = useRef<Map<number, string>>(new Map());
 
   const onReadyRef = useRef(onReady);
   const onInfoRef = useRef(onInfo);
@@ -125,6 +180,14 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
     setCurrentPage(1);
     setPageInput('1');
     setVisible(new Set([1, 2]));
+    setSearchOpen(false);
+    setQueryInput('');
+    setQuery('');
+    setMatches([]);
+    setMatchIndex(-1);
+    setSearching(false);
+    searchTokenRef.current += 1;
+    textCacheRef.current.clear();
     const scroller = findScroller();
     if (scroller) scroller.scrollTop = 0;
 
@@ -183,6 +246,12 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
   useEffect(() => {
     if (doc && baseDims) onReadyRef.current?.();
   }, [doc, baseDims]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    }
+  }, [searchOpen]);
 
   const pageNumbers = useMemo(
     () => Array.from({ length: doc?.numPages ?? 0 }, (_, index) => index + 1),
@@ -283,6 +352,136 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
     setPageInput(String(currentPage));
   }, [currentPage]);
 
+  const loadPageText = useCallback(
+    async (pageNumber: number): Promise<string> => {
+      const cached = textCacheRef.current.get(pageNumber);
+      if (cached !== undefined) return cached;
+      if (!doc) return '';
+      const page = await doc.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const text = content.items.map((item) => ('str' in item ? item.str : '')).join('');
+      textCacheRef.current.set(pageNumber, text);
+      return text;
+    },
+    [doc],
+  );
+
+  const jumpToMatch = useCallback((list: PdfTextMatch[], index: number) => {
+    const match = list[index];
+    const scroller = findScroller();
+    if (!match || !scroller) return;
+    const selector = `mark.pdf-search-hit.is-current[data-match-index="${index}"]`;
+    const locate = (attempt: number) => {
+      const current = scroller.querySelector<HTMLElement>(selector);
+      if (current) {
+        const scrollerRect = scroller.getBoundingClientRect();
+        const markRect = current.getBoundingClientRect();
+        const top =
+          scroller.scrollTop + markRect.top - scrollerRect.top - Math.min(160, Math.max(60, scroller.clientHeight * 0.3));
+        scroller.scrollTop = Math.max(0, top);
+        return;
+      }
+      if (attempt === 0) {
+        scrollToPageNumber(scroller, match.page);
+      }
+      if (attempt < 50) window.setTimeout(() => locate(attempt + 1), 80);
+    };
+    // Let React apply the new current highlight before looking for its mark.
+    window.setTimeout(() => locate(0), 40);
+  }, []);
+
+  const runSearch = useCallback(
+    async (rawQuery: string, direction: 'next' | 'prev') => {
+      if (!doc) return;
+      const nextQuery = rawQuery.trim();
+      const token = searchTokenRef.current + 1;
+      searchTokenRef.current = token;
+      setQuery(nextQuery);
+      if (!nextQuery) {
+        setMatches([]);
+        setMatchIndex(-1);
+        setSearching(false);
+        return;
+      }
+      setSearching(true);
+      const found: PdfTextMatch[] = [];
+      try {
+        for (let page = 1; page <= doc.numPages; page += 1) {
+          if (searchTokenRef.current !== token) return;
+          const text = await loadPageText(page);
+          found.push(...findMatchesInPage(page, text, nextQuery));
+        }
+      } catch {
+        // Keep partial matches when a page's text cannot be read.
+      }
+      if (searchTokenRef.current !== token) return;
+      setSearching(false);
+      setMatches(found);
+      if (found.length === 0) {
+        setMatchIndex(-1);
+        return;
+      }
+      const targetIndex = direction === 'prev' ? found.length - 1 : 0;
+      setMatchIndex(targetIndex);
+      jumpToMatch(found, targetIndex);
+    },
+    [doc, jumpToMatch, loadPageText],
+  );
+
+  const clearSearch = useCallback(() => {
+    searchTokenRef.current += 1;
+    setSearchOpen(false);
+    setQueryInput('');
+    setQuery('');
+    setMatches([]);
+    setMatchIndex(-1);
+    setSearching(false);
+  }, []);
+
+  const goToMatch = useCallback(
+    (index: number) => {
+      if (matches.length === 0) return;
+      const next = cycleMatchIndex(index, matches.length, 0);
+      setMatchIndex(next);
+      jumpToMatch(matches, next);
+    },
+    [jumpToMatch, matches],
+  );
+
+  const submitSearch = useCallback(
+    (direction: 'next' | 'prev') => {
+      const nextQuery = queryInput.trim();
+      if (!nextQuery) {
+        clearSearch();
+        return;
+      }
+      if (nextQuery.toLowerCase() === query.toLowerCase() && matches.length > 0) {
+        goToMatch(cycleMatchIndex(matchIndex, matches.length, direction === 'prev' ? -1 : 1));
+        return;
+      }
+      void runSearch(nextQuery, direction);
+    },
+    [clearSearch, goToMatch, matchIndex, matches.length, query, queryInput, runSearch],
+  );
+
+  const highlightsByPage = useMemo(() => {
+    const map = new Map<number, SearchHighlightRange[]>();
+    matches.forEach((match, index) => {
+      const list = map.get(match.page) ?? [];
+      list.push({ start: match.start, end: match.end, current: index === matchIndex, matchIndex: index });
+      map.set(match.page, list);
+    });
+    return map;
+  }, [matches, matchIndex]);
+
+  const searchStatus = searching
+    ? '搜索中…'
+    : !query
+      ? ''
+      : matches.length === 0
+        ? '无匹配'
+        : `${matchIndex + 1} / ${matches.length}`;
+
   if (error) {
     return (
       <div className="pdf-viewer" ref={viewerRef}>
@@ -360,6 +559,16 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
             }}
           />
           <span className="pdf-page-total">/ {doc.numPages}</span>
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="搜索 PDF"
+            title="搜索 PDF"
+            aria-pressed={searchOpen}
+            onClick={() => (searchOpen ? clearSearch() : setSearchOpen(true))}
+          >
+            <Search size={16} aria-hidden="true" />
+          </button>
           <a
             className="icon-btn"
             href={`/api/file?path=${encodeURIComponent(docPath)}`}
@@ -370,21 +579,84 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
             <Download size={16} aria-hidden="true" />
           </a>
         </div>
+
+        {searchOpen ? (
+          <div className="pdf-searchbar" role="search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              className="pdf-search-input"
+              type="search"
+              placeholder="搜索 PDF 文字"
+              aria-label="搜索 PDF 文字"
+              value={queryInput}
+              onChange={(event) => setQueryInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  submitSearch(event.shiftKey ? 'prev' : 'next');
+                } else if (event.key === 'Escape') {
+                  clearSearch();
+                }
+              }}
+            />
+            <span className="pdf-search-status" aria-live="polite">
+              {searchStatus}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="上一个匹配"
+              title="上一个（Shift+Enter）"
+              disabled={matches.length === 0}
+              onClick={() => goToMatch(cycleMatchIndex(matchIndex, matches.length, -1))}
+            >
+              <ChevronUp size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="下一个匹配"
+              title="下一个（Enter）"
+              disabled={matches.length === 0}
+              onClick={() => goToMatch(cycleMatchIndex(matchIndex, matches.length, 1))}
+            >
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-btn" aria-label="关闭搜索" title="关闭搜索" onClick={clearSearch}>
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div className="pdf-pages">
         {pageNumbers.map((pageNumber) => {
           const pageDims = dims[pageNumber] ?? baseDims;
           const size = pageDisplaySize(pageDims, scale);
+          const pageHighlights = highlightsByPage.get(pageNumber) ?? EMPTY_HIGHLIGHTS;
+          const pageStyle = {
+            width: size.width,
+            height: size.height,
+            '--total-scale-factor': String(scale),
+            '--scale-round-x': '1px',
+            '--scale-round-y': '1px',
+          } as CSSProperties;
           return (
             <div
               key={pageNumber}
               className={`pdf-page${visible.has(pageNumber) ? ' is-visible' : ''}`}
               data-pdf-page={pageNumber}
-              style={{ width: size.width, height: size.height }}
+              style={pageStyle}
             >
               {visible.has(pageNumber) ? (
-                <PdfPageCanvas pdf={doc} pageNumber={pageNumber} scale={scale} onDimensions={handleDimensions} />
+                <PdfPageContent
+                  pdf={doc}
+                  pageNumber={pageNumber}
+                  scale={scale}
+                  highlights={pageHighlights}
+                  onDimensions={handleDimensions}
+                />
               ) : (
                 <div className="pdf-page-placeholder">第 {pageNumber} 页</div>
               )}

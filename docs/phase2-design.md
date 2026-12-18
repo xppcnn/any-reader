@@ -166,3 +166,15 @@ CREATE INDEX idx_reading_progress_updated ON reading_progress(updated_at DESC);
 - **验证结果：** `npm run verify` 通过（17 个测试文件、131 条测试；`tsc --noEmit` + `vite build` 成功，PDF 阅读器与 pdf.js worker 为独立异步 chunk，SW 清单 9 项）；`npm run verify:local` 通过；本地 Chrome 实测通过：滚动保存→刷新恢复→「回到顶部」清零、书架进度显示与点击续读最近文档、4 页 PDF 渲染/进度恢复/页导航跳转、网页上传后书架即时出现并可阅读、断网后应用壳与「当前离线」提示、402×874 手机视口布局；线上 D1 迁移与 `npm run deploy` 成功（版本 `cd70648b`，全局探测 `/`、`/api/auth/me`、`/manifest.webmanifest`、`/sw.js` 均 200，未登录 `/api/progress` 为 401）。
 - **与设计的差异：** `/api/file` 的 `HEAD` 已补以配合 pdf.js 探测；图标由 `scripts/generate-icons.mjs` 生成；`public/pdf/` 由 `predev`/`prebuild` 自动复制且不入库；`scripts/generate-sw.mjs` 在 `postbuild` 生成 `dist/client/sw.js`。
 [chosen: 批准，按此实现]
+
+
+## 14. 增强：PDF 文字层与文内搜索（后续追加）
+
+- **范围：** 在 PDF 阅读器上叠加 pdf.js TextLayer（透明可选中文字）并加入文内搜索；不包含批注、表单与 OCR。
+- **文字层：** `PdfPageContent` 在 canvas 渲染后调用 `page.getTextContent()` 与 `new TextLayer({ textContentSource, container, viewport })`，在页面容器上声明 `--total-scale-factor` / `--scale-round-x/y` 与精简 `.textLayer` 样式；仅可见页（视口 ±800px）创建文字层，滚动/缩放时随页面组件重建并取消旧任务；canvas `pointer-events:none`，文字层在 canvas 之上接收选择与复制。
+- **搜索：**
+  - 点工具栏放大镜展开搜索栏；输入后 Enter 或点上下按钮提交；`Esc` 或关闭按钮清空并关闭。已提交查询存在时 Enter 跳到下一个、Shift+Enter 上一个（循环）。
+  - 按页提取文本（`textCacheRef` 缓存，遍历 `1..numPages`）并以大小写不敏感、非重叠规则匹配，得到 `{ page, start, end }` 列表；状态栏显示 `当前 / 总数`、`搜索中…` 或 `无匹配`。
+  - 高亮：`applySearchHighlights(container, ranges)` 先撤销旧 `<mark class="pdf-search-hit">`，再按页文本偏移在 text layer 的 span 文本节点内切分包裹 `<mark>`（支持跨 span 匹配）；当前匹配带 `.is-current` 与 `data-match-index`，普通匹配浅黄、当前项橙色。
+  - 跨页跳转：`jumpToMatch` 通过 `data-match-index` 轮询新当前匹配（避免拿到旧高亮），必要时先把目标页滚入视口触发虚拟化渲染，找到后滚动到匹配上方约 30% 视口处；翻页/缩放后页面重建时用 ref 中的最新高亮 ranges 重新应用。
+- **测试：** `test/pdf-search.test.ts`（6 条：匹配算法、循环索引、单/跨 span 高亮、当前项切换、清理还原）；浏览器实测见 README 验收对照第 7 条（文字选择、搜索 1 / 4、跨页跳转页码与高亮、缩放后保留、无匹配、关闭清理、移动端宽度）。
