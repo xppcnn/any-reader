@@ -257,6 +257,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
     <>
       <div className="ask-panel-backdrop" onClick={onClose} aria-hidden="true" />
       <aside className="ask-panel" aria-label="AI 伴读">
+        <div className="ask-panel-grabber" aria-hidden="true" />
         <header className="ask-panel-head">
           <span className="ask-mark">
             <Sparkles size={15} aria-hidden="true" />
@@ -331,36 +332,6 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
             ) : null}
 
             <div className="ask-body" ref={bodyRef}>
-              {isFree ? (
-                target.documentText ? (
-                  <div className="ask-quick" role="group" aria-label="快捷指令">
-                    <button
-                      type="button"
-                      className="ask-chip ask-chip-accent"
-                      disabled={streaming}
-                      onClick={() => void sendPrompt(FULL_SUMMARY_LABEL, { summarizeDocument: true })}
-                    >
-                      <Sparkles size={13} aria-hidden="true" />
-                      {FULL_SUMMARY_LABEL}
-                    </button>
-                  </div>
-                ) : null
-              ) : (
-                <div className="ask-quick" role="group" aria-label="快捷指令">
-                  {prompts.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      className="ask-chip"
-                      disabled={streaming}
-                      onClick={() => void sendPrompt(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              )}
-
               {error ? (
                 <div className="ask-error" role="alert">
                   {error}
@@ -417,18 +388,10 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                   </div>
                 );
               })}
-              {streaming ? (
-                <div className="ask-stop-row">
-                  <button type="button" className="btn-ghost ask-stop-btn" onClick={stopStreaming}>
-                    <Square size={12} aria-hidden="true" />
-                    停止生成
-                  </button>
-                </div>
-              ) : null}
             </div>
 
             <div className="ask-composer">
-              <div className="ask-composer-row">
+              <div className="ask-composer-card">
                 <textarea
                   ref={inputRef}
                   rows={1}
@@ -451,9 +414,56 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                     submitInput();
                   }}
                 />
-                <button type="button" aria-label="发送" disabled={streaming || !input.trim()} onClick={submitInput}>
-                  <ArrowUp size={16} aria-hidden="true" />
-                </button>
+                <div className="ask-composer-bar">
+                  <div className="ask-composer-tools" role="group" aria-label="快捷指令">
+                    {isFree ? (
+                      target.documentText ? (
+                        <button
+                          type="button"
+                          className="ask-tool-chip is-primary"
+                          disabled={streaming}
+                          onClick={() => void sendPrompt(FULL_SUMMARY_LABEL, { summarizeDocument: true })}
+                        >
+                          <Sparkles size={13} aria-hidden="true" />
+                          {FULL_SUMMARY_LABEL}
+                        </button>
+                      ) : null
+                    ) : (
+                      prompts.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          className="ask-tool-chip"
+                          disabled={streaming}
+                          onClick={() => void sendPrompt(prompt)}
+                        >
+                          {prompt}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                  {streaming ? (
+                    <button
+                      type="button"
+                      className="ask-send-btn is-stop"
+                      aria-label="停止生成"
+                      title="停止生成"
+                      onClick={stopStreaming}
+                    >
+                      <Square size={12} fill="currentColor" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ask-send-btn"
+                      aria-label="发送"
+                      disabled={!input.trim()}
+                      onClick={submitInput}
+                    >
+                      <ArrowUp size={17} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </>
