@@ -180,6 +180,18 @@ md.renderer.rules.fence = (tokens, idx, _options, env) => {
   );
 };
 
+/** Stable 16-hex FNV-1a style hash used to identify a Mermaid diagram across renders. */
+export function hashText(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
 function rewriteAndCollect(rawHtml: string, docPath: string): { html: string; toc: TocItem[] } {
   const doc = new DOMParser().parseFromString(`<!doctype html><html><body>${rawHtml}</body></html>`, 'text/html');
   const body = doc.body;
@@ -189,9 +201,28 @@ function rewriteAndCollect(rawHtml: string, docPath: string): { html: string; to
     img.setAttribute('decoding', 'async');
     const src = img.getAttribute('src');
     if (!src) continue;
-    if (src.startsWith('#') || isExternalUrl(src)) continue;
+    if (src.startsWith('#') || isExternalUrl(src)) {
+      if (!src.startsWith('data:') && src.length <= 1024) img.setAttribute('data-r2-key', src);
+      continue;
+    }
     const resolved = resolveRelativeKey(docPath, src);
-    if (resolved) img.setAttribute('src', fileApiUrl(resolved.key));
+    if (resolved) {
+      img.setAttribute('src', fileApiUrl(resolved.key));
+      img.setAttribute('data-r2-key', resolved.key);
+    } else {
+      img.setAttribute('data-r2-key', src);
+    }
+  }
+
+  for (const block of Array.from(body.querySelectorAll<HTMLElement>('.mermaid-block'))) {
+    const raw = block.getAttribute('data-mermaid-source') ?? '';
+    let source = raw;
+    try {
+      source = decodeURIComponent(raw);
+    } catch {
+      // keep raw source when decoding fails
+    }
+    block.setAttribute('data-mermaid-hash', hashText(source));
   }
 
   for (const link of Array.from(body.querySelectorAll('a'))) {

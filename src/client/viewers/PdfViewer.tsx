@@ -1,9 +1,11 @@
 import { ChevronDown, ChevronUp, Download, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, RefObject } from 'react';
+import type { CSSProperties, MouseEvent, RefObject } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { Annotation } from '../../shared/types';
+import { applyAnnotationHighlights } from '../annotations/highlight';
 import { clampZoom, computeFitScale, pageDisplaySize, topVisiblePage, type PageDimensions } from '../pdf/layout';
 import {
   applySearchHighlights,
@@ -26,12 +28,15 @@ export interface PdfController {
 
 export interface PdfViewerProps {
   docPath: string;
+  annotations?: Annotation[];
+  onAnnotationClick?: (annotation: Annotation, element: HTMLElement) => void;
   onReady?: () => void;
   onInfo?: (info: PdfInfo) => void;
   onController?: (controller: PdfController | null) => void;
 }
 
 const EMPTY_HIGHLIGHTS: SearchHighlightRange[] = [];
+const EMPTY_ANNOTATIONS: Annotation[] = [];
 
 function findScroller(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.article-scroll');
@@ -49,14 +54,17 @@ interface PdfPageContentProps {
   pageNumber: number;
   scale: number;
   highlights: SearchHighlightRange[];
+  annotations: Annotation[];
   onDimensions: (pageNumber: number, dims: PageDimensions) => void;
 }
 
-function PdfPageContent({ pdf, pageNumber, scale, highlights, onDimensions }: PdfPageContentProps) {
+function PdfPageContent({ pdf, pageNumber, scale, highlights, annotations, onDimensions }: PdfPageContentProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const highlightsRef = useRef(highlights);
   highlightsRef.current = highlights;
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -104,6 +112,7 @@ function PdfPageContent({ pdf, pageNumber, scale, highlights, onDimensions }: Pd
           await textLayer.render();
           if (cancelled) return;
           applySearchHighlights(layerDiv, highlightsRef.current);
+          applyAnnotationHighlights(layerDiv, annotationsRef.current);
         }
       } catch (error) {
         if (cancelled) return;
@@ -130,7 +139,8 @@ function PdfPageContent({ pdf, pageNumber, scale, highlights, onDimensions }: Pd
 
   useEffect(() => {
     applySearchHighlights(textLayerRef.current, highlights);
-  }, [highlights]);
+    applyAnnotationHighlights(textLayerRef.current, annotations);
+  }, [highlights, annotations]);
 
   return (
     <div className="pdf-page-content">
@@ -141,7 +151,14 @@ function PdfPageContent({ pdf, pageNumber, scale, highlights, onDimensions }: Pd
   );
 }
 
-export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerProps) {
+export function PdfViewer({
+  docPath,
+  annotations = EMPTY_ANNOTATIONS,
+  onAnnotationClick,
+  onReady,
+  onInfo,
+  onController,
+}: PdfViewerProps) {
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef: RefObject<HTMLInputElement | null> = useRef<HTMLInputElement | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -464,6 +481,29 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
     [clearSearch, goToMatch, matchIndex, matches.length, query, queryInput, runSearch],
   );
 
+  const annotationsByPage = useMemo(() => {
+    const map = new Map<number, Annotation[]>();
+    for (const annotation of annotations) {
+      if (annotation.targetType !== 'text') continue;
+      const match = /^page-(\d+)$/.exec(annotation.blockAnchor);
+      if (!match) continue;
+      const page = Number(match[1]);
+      const list = map.get(page);
+      if (list) list.push(annotation);
+      else map.set(page, [annotation]);
+    }
+    return map;
+  }, [annotations]);
+
+  const handleAnnotationClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const mark = target?.closest<HTMLElement>('mark.reader-highlight[data-annotation-id]');
+    const id = mark?.getAttribute('data-annotation-id');
+    if (!mark || !id) return;
+    const annotation = annotations.find((item) => item.id === id);
+    if (annotation) onAnnotationClick?.(annotation, mark);
+  };
+
   const highlightsByPage = useMemo(() => {
     const map = new Map<number, SearchHighlightRange[]>();
     matches.forEach((match, index) => {
@@ -515,7 +555,7 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
   };
 
   return (
-    <div className="pdf-viewer" ref={viewerRef}>
+    <div className="pdf-viewer" ref={viewerRef} onClick={handleAnnotationClick}>
       <div className="pdf-toolbar" role="toolbar" aria-label="PDF 阅读控制">
         <div className="pdf-toolbar-group">
           <button
@@ -655,6 +695,7 @@ export function PdfViewer({ docPath, onReady, onInfo, onController }: PdfViewerP
                   pageNumber={pageNumber}
                   scale={scale}
                   highlights={pageHighlights}
+                  annotations={annotationsByPage.get(pageNumber) ?? EMPTY_ANNOTATIONS}
                   onDimensions={handleDimensions}
                 />
               ) : (

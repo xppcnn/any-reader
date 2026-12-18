@@ -1,9 +1,28 @@
 import { BookOpen, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import type { Annotation } from '../shared/types';
+import type { SelectionPayload } from './annotations/selection';
 import { isValidKey } from '../shared/path';
-import { ApiRequestError, fetchAllProgress, fetchFileText, fetchMe, fetchTree, login as apiLogin, logout as apiLogout } from './api';
+import {
+  ApiRequestError,
+  createAnnotation as createAnnotationApi,
+  deleteAnnotation as deleteAnnotationApi,
+  fetchAllProgress,
+  fetchAnnotations,
+  fetchFileText,
+  fetchMe,
+  fetchTree,
+  login as apiLogin,
+  logout as apiLogout,
+  updateAnnotation as updateAnnotationApi,
+} from './api';
 import { resolveFirstDoc } from './bookshelf';
+import { AnnotationBubble } from './components/AnnotationBubble';
+import { AnnotationsPanel } from './components/AnnotationsPanel';
+import { GlobalAnnotationsView } from './components/GlobalAnnotationsView';
+import { ImageActions, type ImageCollectInput } from './components/ImageActions';
+import { SelectionActionBar } from './components/SelectionActionBar';
 import { Bookshelf } from './components/Bookshelf';
 import { LoginView } from './components/LoginView';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -29,6 +48,11 @@ const FONT_KEY = 'any-reader:font-size';
 
 type AuthState = 'loading' | 'authenticated' | 'unauthenticated';
 type Theme = 'light' | 'dark';
+
+function escapeSelector(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
+  return value.replace(/"/g, '\\"');
+}
 type DocState =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -61,7 +85,14 @@ export default function App() {
   const [reloadToken, setReloadToken] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tocOpen, setTocOpen] = useState<boolean>(() => window.innerWidth >= 1280);
-  const [drawer, setDrawer] = useState<'tree' | 'toc' | null>(null);
+  const [drawer, setDrawer] = useState<'tree' | 'toc' | 'annotations' | null>(null);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [unresolvedIds, setUnresolvedIds] = useState<Set<string>>(() => new Set());
+  const [annotationsOpen, setAnnotationsOpen] = useState(false);
+  const [shelfAnnotations, setShelfAnnotations] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; left: number } | null>(null);
+  const pendingJumpRef = useRef<Annotation | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<{ total: number; current: number }>({ total: 0, current: 1 });
   const [pdfReady, setPdfReady] = useState(false);
@@ -234,6 +265,7 @@ export default function App() {
     }
     handleUnauthorized();
     setTocOpen(window.innerWidth >= 1280);
+    setShelfAnnotations(false);
     window.history.replaceState({}, '', '/');
   };
 
@@ -253,6 +285,162 @@ export default function App() {
     hasHash: Boolean(docHash),
     onUnauthorized: handleUnauthorized,
   });
+
+  const notify = useCallback((message: string) => setToast(message), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    setAnnotationsOpen(false);
+    setBubble(null);
+    setUnresolvedIds(new Set());
+  }, [docPath]);
+
+  useEffect(() => {
+    if (auth !== 'authenticated' || !docPath) {
+      setAnnotations([]);
+      return;
+    }
+    let cancelled = false;
+    fetchAnnotations({ path: docPath })
+      .then((list) => {
+        if (!cancelled) setAnnotations(list);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        if (error instanceof ApiRequestError && error.status === 401) handleUnauthorized();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, docPath, handleUnauthorized]);
+
+  const handleCreateSelection = useCallback(
+    async (payload: SelectionPayload) => {
+      if (!docPath || !docKind || docKind === 'unsupported') return;
+      const created = await createAnnotationApi({ docPath, docKind, ...payload });
+      setAnnotations((prev) => [created, ...prev]);
+    },
+    [docPath, docKind],
+  );
+
+  const handleCollectImage = useCallback(
+    async (input: ImageCollectInput) => {
+      if (!docPath || !docKind || docKind === 'unsupported') return;
+      const created = await createAnnotationApi({
+        docPath,
+        docKind,
+        targetType: input.targetType,
+        blockAnchor: input.blockAnchor,
+        assetKey: input.assetKey,
+        quote: input.quote,
+      });
+      setAnnotations((prev) => [created, ...prev]);
+    },
+    [docPath, docKind],
+  );
+
+  const handleUpdateNote = useCallback(
+    async (id: string, note: string) => {
+      const updated = await updateAnnotationApi(id, { note });
+      setAnnotations((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      setBubble((prev) => (prev && prev.annotation.id === id ? { ...prev, annotation: updated } : prev));
+      notify('笔记已保存');
+    },
+    [notify],
+  );
+
+  const handleDeleteAnnotation = useCallback(
+    async (id: string) => {
+      await deleteAnnotationApi(id);
+      setAnnotations((prev) => prev.filter((item) => item.id !== id));
+      setBubble(null);
+      notify('已删除摘录');
+    },
+    [notify],
+  );
+
+  const handleAnnotationClick = useCallback((annotation: Annotation, element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    setBubble({ annotation, top: rect.bottom + 8, left: rect.left + rect.width / 2 });
+  }, []);
+
+  const handleUnresolved = useCallback((ids: Set<string>) => {
+    setUnresolvedIds((prev) => {
+      if (prev.size === ids.size && Array.from(ids).every((id) => prev.has(id))) return prev;
+      return ids;
+    });
+  }, []);
+
+  const jumpToAnnotation = useCallback((annotation: Annotation) => {
+    const flash = (element: Element) => {
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      element.classList.add('is-flash');
+      window.setTimeout(() => element.classList.remove('is-flash'), 1600);
+    };
+    const pageMatch = /^page-(\d+)$/.exec(annotation.blockAnchor);
+    if (pageMatch && pdfControllerRef.current) pdfControllerRef.current.gotoPage(Number(pageMatch[1]));
+    const selector = `mark[data-annotation-id="${escapeSelector(annotation.id)}"]`;
+    const blockSelector = `[data-block-id="${escapeSelector(annotation.blockAnchor)}"]`;
+    let attempts = 0;
+    const locate = () => {
+      const mark = document.querySelector<HTMLElement>(selector);
+      if (mark) {
+        flash(mark);
+        return;
+      }
+      if (attempts === 10 || attempts === 22) {
+        const block = document.querySelector<HTMLElement>(blockSelector);
+        if (block) block.scrollIntoView({ block: 'start' });
+      }
+      attempts += 1;
+      if (attempts < 36) window.setTimeout(locate, 80);
+    };
+    window.setTimeout(locate, 30);
+    setBubble(null);
+    setDrawer(null);
+  }, []);
+
+  const handleOpenGlobalAnnotation = useCallback(
+    (annotation: Annotation) => {
+      pendingJumpRef.current = annotation;
+      setShelfAnnotations(false);
+      openDoc(annotation.docPath);
+    },
+    [openDoc],
+  );
+
+  useEffect(() => {
+    const pending = pendingJumpRef.current;
+    if (!pending || !docPath || pending.docPath !== docPath) return;
+    if (docState.status !== 'ready') return;
+    if (!annotations.some((item) => item.id === pending.id)) return;
+    if (docKind === 'pdf' && !pdfReady) return;
+    pendingJumpRef.current = null;
+    const timer = window.setTimeout(() => jumpToAnnotation(pending), 140);
+    return () => window.clearTimeout(timer);
+  }, [annotations, docPath, docKind, docState.status, pdfReady, jumpToAnnotation]);
+
+  const toggleTocPanel = useCallback(() => {
+    setTocOpen((prev) => {
+      const next = !prev;
+      if (next) setAnnotationsOpen(false);
+      return next;
+    });
+  }, []);
+
+  const toggleAnnotationsPanel = useCallback(() => {
+    setAnnotationsOpen((prev) => {
+      const next = !prev;
+      if (next) setTocOpen(false);
+      return next;
+    });
+    setBubble(null);
+  }, []);
 
   if (auth === 'loading') {
     return <div className="boot-screen">正在验证登录状态…</div>;
@@ -289,14 +477,20 @@ export default function App() {
               tocOpen={tocOpen}
               onToggleSidebar={() => setSidebarOpen((value) => !value)}
               onChangeFontSize={setFontSize}
-              onToggleToc={() => setTocOpen((value) => !value)}
+              onToggleToc={toggleTocPanel}
               onOpenDrawer={(mode) => setDrawer(mode)}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenShelf={openShelf}
               onOpenBook={openBookDefault}
+              shelfAnnotations={shelfAnnotations}
+              onToggleShelfAnnotations={() => setShelfAnnotations((value) => !value)}
             />
             <div className="shelf-scroll">
-              <Bookshelf onOpenFile={openDoc} onUnauthorized={handleUnauthorized} />
+              {shelfAnnotations ? (
+                <GlobalAnnotationsView onOpenAnnotation={handleOpenGlobalAnnotation} onUnauthorized={handleUnauthorized} />
+              ) : (
+                <Bookshelf onOpenFile={openDoc} onUnauthorized={handleUnauthorized} />
+              )}
             </div>
           </div>
         </div>
@@ -329,6 +523,9 @@ export default function App() {
         theme={theme}
         initialHash={docHash ?? undefined}
         onOpenDoc={openDoc}
+        annotations={annotations}
+        onAnnotationClick={handleAnnotationClick}
+        onUnresolved={handleUnresolved}
       />
     );
   } else if (kind === 'pdf') {
@@ -336,6 +533,8 @@ export default function App() {
       <Suspense fallback={<div className="doc-state">正在加载 PDF 阅读器…</div>}>
         <PdfViewer
           docPath={docPath}
+          annotations={annotations}
+          onAnnotationClick={handleAnnotationClick}
           onReady={handlePdfReady}
           onInfo={setPdfInfo}
           onController={handlePdfController}
@@ -343,14 +542,23 @@ export default function App() {
       </Suspense>
     );
   } else if (kind === 'text' && typeof docState.content === 'string') {
-    contentNode = <PlainTextViewer docPath={docPath} content={docState.content} />;
+    contentNode = (
+      <PlainTextViewer
+        docPath={docPath}
+        content={docState.content}
+        annotations={annotations}
+        onAnnotationClick={handleAnnotationClick}
+        onUnresolved={handleUnresolved}
+      />
+    );
   } else if (kind === 'unsupported') {
     contentNode = <UnsupportedViewer docPath={docPath} />;
   } else {
     contentNode = <div className="doc-state">正在加载文档…</div>;
   }
 
-  const showDesktopToc = Boolean(docState.status === 'ready' && tocOpen && (kind === 'markdown' || kind === 'pdf'));
+  const showDesktopAnnotations = Boolean(docState.status === 'ready' && annotationsOpen);
+  const showDesktopToc = Boolean(docState.status === 'ready' && tocOpen && !annotationsOpen && (kind === 'markdown' || kind === 'pdf'));
 
   return (
     <>
@@ -384,12 +592,20 @@ export default function App() {
             tocOpen={tocOpen}
             onToggleSidebar={() => setSidebarOpen((value) => !value)}
             onChangeFontSize={setFontSize}
-            onToggleToc={() => setTocOpen((value) => !value)}
+            onToggleToc={toggleTocPanel}
             onOpenDrawer={(mode) => setDrawer(mode)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenShelf={openShelf}
             onOpenBook={openBookDefault}
+            annotationsOpen={annotationsOpen}
+            annotationsCount={annotations.length}
+            onToggleAnnotations={toggleAnnotationsPanel}
           />
+          {toast && !restoredNotice ? (
+            <div className="restore-toast reader-toast" role="status">
+              {toast}
+            </div>
+          ) : null}
           {restoredNotice ? (
             <div className="restore-toast" role="status">
               <span>已恢复到上次阅读位置</span>
@@ -402,9 +618,45 @@ export default function App() {
             </div>
           ) : null}
           <div className="article-scroll">{contentNode}</div>
+          {docKind && docKind !== 'unsupported' && docState.status === 'ready' ? (
+            <SelectionActionBar
+              docKind={docKind}
+              onCreate={handleCreateSelection}
+              onToast={notify}
+              onError={notify}
+            />
+          ) : null}
+          {kind === 'markdown' && docState.status === 'ready' ? (
+            <ImageActions
+              annotations={annotations}
+              onCollect={handleCollectImage}
+              onToast={notify}
+              onError={notify}
+            />
+          ) : null}
+          {bubble ? (
+            <AnnotationBubble
+              key={bubble.annotation.id}
+              annotation={bubble.annotation}
+              top={bubble.top}
+              left={bubble.left}
+              onSaveNote={(note) => handleUpdateNote(bubble.annotation.id, note)}
+              onDelete={() => handleDeleteAnnotation(bubble.annotation.id)}
+              onClose={() => setBubble(null)}
+            />
+          ) : null}
         </div>
 
-        {showDesktopToc ? (
+        {showDesktopAnnotations ? (
+          <AnnotationsPanel
+            annotations={annotations}
+            unresolvedIds={unresolvedIds}
+            onJump={jumpToAnnotation}
+            onUpdateNote={handleUpdateNote}
+            onDelete={handleDeleteAnnotation}
+            onClose={() => setAnnotationsOpen(false)}
+          />
+        ) : showDesktopToc ? (
           kind === 'pdf' ? (
             <PdfNavPanel
               total={pdfInfo.total}
@@ -424,7 +676,7 @@ export default function App() {
               className="drawer"
               role="dialog"
               aria-modal="true"
-              aria-label={drawer === 'tree' ? '文档目录' : '文章大纲'}
+              aria-label={drawer === 'tree' ? '文档目录' : drawer === 'annotations' ? '摘录' : '文章大纲'}
             >
               <div className="drawer-head">
                 {drawer === 'tree' ? (
@@ -433,6 +685,11 @@ export default function App() {
                       <BookOpen size={14} aria-hidden="true" />
                     </span>
                     <span className="brand-name">目录</span>
+                    <span className="brand-spacer" />
+                  </>
+                ) : drawer === 'annotations' ? (
+                  <>
+                    <span className="toc-label">摘录（{annotations.length}）</span>
                     <span className="brand-spacer" />
                   </>
                 ) : (
@@ -446,7 +703,18 @@ export default function App() {
                 </button>
               </div>
 
-              {drawer === 'tree' ? (
+              {drawer === 'annotations' ? (
+                <div className="drawer-toc">
+                  <AnnotationsPanel
+                    annotations={annotations}
+                    unresolvedIds={unresolvedIds}
+                    onJump={jumpToAnnotation}
+                    onUpdateNote={handleUpdateNote}
+                    onDelete={handleDeleteAnnotation}
+                    showHeader={false}
+                  />
+                </div>
+              ) : drawer === 'tree' ? (
                 <div className="drawer-tree">
                   <SidebarTree
                     activePath={docPath}

@@ -1,4 +1,4 @@
-import { BookOpen, ChevronRight, List, Menu, PanelLeft, Settings } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronRight, List, Menu, PanelLeft, Settings } from 'lucide-react';
 import { bookCrumb } from '../bookshelf';
 
 export type FontSize = 'sm' | 'md' | 'lg';
@@ -11,8 +11,13 @@ export interface TopBarProps {
   onToggleSidebar: () => void;
   onChangeFontSize: (size: FontSize) => void;
   onToggleToc: () => void;
-  onOpenDrawer: (mode: 'tree' | 'toc') => void;
+  onOpenDrawer: (mode: 'tree' | 'toc' | 'annotations') => void;
   onOpenSettings: () => void;
+  annotationsOpen?: boolean;
+  annotationsCount?: number;
+  onToggleAnnotations?: () => void;
+  shelfAnnotations?: boolean;
+  onToggleShelfAnnotations?: () => void;
   onOpenShelf: () => void;
   onOpenBook: (bookName: string) => void;
 }
@@ -35,6 +40,11 @@ export function TopBar({
   onOpenSettings,
   onOpenShelf,
   onOpenBook,
+  annotationsOpen = false,
+  annotationsCount = 0,
+  onToggleAnnotations,
+  shelfAnnotations = false,
+  onToggleShelfAnnotations,
 }: TopBarProps) {
   const { bookName, fileName } = bookCrumb(docPath);
 
@@ -53,6 +63,18 @@ export function TopBar({
             <span className="crumb-current">书架</span>
           </div>
           <div className="topbar-spacer" />
+          {onToggleShelfAnnotations ? (
+            <button
+              className="icon-btn"
+              type="button"
+              aria-label="摘录"
+              aria-pressed={shelfAnnotations}
+              title="摘录"
+              onClick={onToggleShelfAnnotations}
+            >
+              <Bookmark size={17} aria-hidden="true" />
+            </button>
+          ) : null}
           <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
             <Settings size={17} aria-hidden="true" />
           </button>
@@ -61,6 +83,18 @@ export function TopBar({
         <header className="topbar-mobile">
           <span className="m-spacer" aria-hidden="true" />
           <div className="m-title">书架</div>
+          {onToggleShelfAnnotations ? (
+            <button
+              className="icon-btn"
+              type="button"
+              aria-label="摘录"
+              aria-pressed={shelfAnnotations}
+              title="摘录"
+              onClick={onToggleShelfAnnotations}
+            >
+              <Bookmark size={19} aria-hidden="true" />
+            </button>
+          ) : null}
           <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
             <Settings size={19} aria-hidden="true" />
           </button>
@@ -113,6 +147,18 @@ export function TopBar({
         >
           <List size={17} aria-hidden="true" />
         </button>
+        {onToggleAnnotations ? (
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label={annotationsCount > 0 ? `摘录（${annotationsCount}）` : '摘录'}
+            aria-pressed={annotationsOpen}
+            title="摘录"
+            onClick={onToggleAnnotations}
+          >
+            <Bookmark size={17} aria-hidden="true" />
+          </button>
+        ) : null}
         <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
           <Settings size={17} aria-hidden="true" />
         </button>
@@ -125,6 +171,15 @@ export function TopBar({
         <div className="m-title">{fileName || 'Any Reader'}</div>
         <button className="icon-btn" type="button" aria-label="文章大纲" onClick={() => onOpenDrawer('toc')}>
           <List size={19} aria-hidden="true" />
+        </button>
+        <button
+          className="icon-btn"
+          type="button"
+          aria-label={annotationsCount > 0 ? `摘录（${annotationsCount}）` : '摘录'}
+          title="摘录"
+          onClick={() => onOpenDrawer('annotations')}
+        >
+          <Bookmark size={19} aria-hidden="true" />
         </button>
         <button className="icon-btn" type="button" aria-label="设置" title="设置" onClick={onOpenSettings}>
           <Settings size={19} aria-hidden="true" />

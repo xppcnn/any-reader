@@ -222,3 +222,53 @@ describe('readSelection', () => {
     expect(readSelection('markdown')).toBeNull();
   });
 });
+
+describe('markdown annotation attributes', () => {
+  it('tags local images with data-r2-key and mermaid blocks with a stable hash', async () => {
+    const { renderMarkdown, hashText } = await import('../src/client/viewers/md-renderer');
+    const source = [
+      '![示意图](images/loop.png)',
+      '',
+      '![外链](https://example.com/a.png)',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+    ].join('\n');
+    const rendered = renderMarkdown(source, { docPath: 'book/ch1.md' });
+    const host = document.createElement('div');
+    host.innerHTML = rendered.html;
+    expect(host.querySelector('img')?.getAttribute('data-r2-key')).toBe('book/images/loop.png');
+    expect(host.querySelectorAll('img')[1]?.getAttribute('data-r2-key')).toBe('https://example.com/a.png');
+    expect(host.querySelector('.mermaid-block')?.getAttribute('data-mermaid-hash')).toBe(
+      hashText('flowchart LR\n  A --> B\n'),
+    );
+  });
+});
+
+describe('buildAnnotationsMarkdown', () => {
+  it('groups by document and includes quotes, notes and Q&A', async () => {
+    const { buildAnnotationsMarkdown } = await import('../src/client/annotations/export');
+    const markdown = buildAnnotationsMarkdown([
+      makeAnnotation({ id: 'a1', docPath: 'book/ch1.md', quote: '第一段引文', note: '我的笔记' }),
+      makeAnnotation({
+        id: 'a2',
+        docPath: 'book/ch1.md',
+        targetType: 'image',
+        assetKey: 'book/images/loop.png',
+        quote: '示意图',
+        qa: [{ question: '讲讲这张图', answer: '一张循环图' }],
+      }),
+      makeAnnotation({ id: 'a3', docPath: 'book/ch2.md', quote: '第二篇引文', docKind: 'pdf' }),
+    ]);
+    expect(markdown).toContain('# Any Reader 摘录');
+    expect(markdown).toContain('## book/ch1.md');
+    expect(markdown).toContain('> 第一段引文');
+    expect(markdown).toContain('笔记：我的笔记');
+    expect(markdown).toContain('- 问：讲讲这张图');
+    expect(markdown).toContain('  答：一张循环图');
+    expect(markdown).toContain('## book/ch2.md');
+    expect(markdown).toContain('### PDF 摘录');
+  });
+});

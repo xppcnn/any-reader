@@ -1,7 +1,11 @@
 import { Calendar, Clock } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { MouseEvent } from 'react';
+import type { Annotation } from '../../shared/types';
 import { safeDecode } from '../../shared/path';
+import { applyAnnotationHighlights } from '../annotations/highlight';
+import { tagBlocks } from '../progress';
+import { clearTextMarks } from '../text-marks';
 import type { RenderedMarkdown } from './md-renderer';
 import { renderMermaidBlocks } from './mermaid';
 
@@ -12,6 +16,9 @@ export interface MdViewerProps {
   theme: 'light' | 'dark';
   initialHash?: string;
   onOpenDoc: (path: string, hash?: string) => void;
+  annotations?: Annotation[];
+  onAnnotationClick?: (annotation: Annotation, element: HTMLElement) => void;
+  onUnresolved?: (ids: Set<string>) => void;
 }
 
 async function copyCode(button: HTMLButtonElement): Promise<void> {
@@ -28,8 +35,20 @@ async function copyCode(button: HTMLButtonElement): Promise<void> {
   }
 }
 
-export function MdViewer({ docPath, rendered, minutes, theme, initialHash, onOpenDoc }: MdViewerProps) {
+export function MdViewer({
+  docPath,
+  rendered,
+  minutes,
+  theme,
+  initialHash,
+  onOpenDoc,
+  annotations = [],
+  onAnnotationClick,
+  onUnresolved,
+}: MdViewerProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const onUnresolvedRef = useRef(onUnresolved);
+  onUnresolvedRef.current = onUnresolved;
 
   useEffect(() => {
     const container = contentRef.current;
@@ -49,9 +68,57 @@ export function MdViewer({ docPath, rendered, minutes, theme, initialHash, onOpe
     target?.scrollIntoView({ block: 'start' });
   }, [docPath, initialHash, rendered.html]);
 
+  useEffect(() => {
+    const container = contentRef.current;
+    if (!container) return;
+    tagBlocks(container);
+    for (const block of Array.from(container.querySelectorAll<HTMLElement>('[data-block-id]'))) {
+      clearTextMarks(block, 'annotation');
+    }
+    const unresolved = new Set<string>();
+    const byBlock = new Map<string, Annotation[]>();
+    for (const annotation of annotations) {
+      if (annotation.targetType !== 'text') continue;
+      const list = byBlock.get(annotation.blockAnchor);
+      if (list) list.push(annotation);
+      else byBlock.set(annotation.blockAnchor, [annotation]);
+    }
+    for (const [anchor, items] of byBlock) {
+      const block = container.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(anchor)}"]`);
+      if (!block) {
+        for (const item of items) unresolved.add(item.id);
+        continue;
+      }
+      const result = applyAnnotationHighlights(block, items);
+      for (const item of result.unresolved) unresolved.add(item.id);
+    }
+    for (const el of Array.from(container.querySelectorAll<HTMLElement>('img[data-r2-key], .mermaid-block[data-mermaid-hash]'))) {
+      const isMermaid = el.classList.contains('mermaid-block');
+      const key = el.getAttribute(isMermaid ? 'data-mermaid-hash' : 'data-r2-key');
+      const collected = annotations.some(
+        (annotation) =>
+          annotation.assetKey === key &&
+          annotation.targetType === (isMermaid ? 'mermaid' : 'image'),
+      );
+      if (collected) el.setAttribute('data-annotated', 'true');
+      else el.removeAttribute('data-annotated');
+    }
+    onUnresolvedRef.current?.(unresolved);
+  }, [rendered.html, annotations]);
+
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
+
+    const mark = target.closest<HTMLElement>('mark.reader-highlight[data-annotation-id]');
+    if (mark) {
+      const id = mark.getAttribute('data-annotation-id');
+      const annotation = id ? annotations.find((item) => item.id === id) : undefined;
+      if (annotation) {
+        onAnnotationClick?.(annotation, mark);
+        return;
+      }
+    }
 
     const copyButton = target.closest<HTMLButtonElement>('[data-copy-code]');
     if (copyButton) {

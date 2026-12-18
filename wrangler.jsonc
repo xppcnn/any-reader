@@ -21,6 +21,10 @@
       "bucket_name": "any-reader-files"
     }
   ],
+  "vars": {
+    "AI_BASE_URL": "https://opencode.ai/inference/openai/v1/chat/completions",
+    "AI_MODEL": "deepseek-v4.1-flash"
+  },
   "observability": {
     "enabled": true
   },

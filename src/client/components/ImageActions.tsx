@@ -1,0 +1,317 @@
+import { Bookmark, Check, Maximize2, Minus, Plus, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Annotation, AnnotationTargetType } from '../../shared/types';
+
+const IMAGE_SELECTOR = '.md-content img[data-r2-key], .md-content .mermaid-block[data-mermaid-hash]';
+const LONG_PRESS_MS = 450;
+const MOVE_CANCEL_PX = 10;
+
+export interface ImageCollectInput {
+  targetType: Extract<AnnotationTargetType, 'image' | 'mermaid'>;
+  blockAnchor: string;
+  assetKey: string;
+  quote: string;
+}
+
+export interface ImageActionsProps {
+  annotations: Annotation[];
+  onCollect: (input: ImageCollectInput) => Promise<void> | void;
+  onToast: (message: string) => void;
+  onError: (message: string) => void;
+}
+
+interface TargetInfo extends ImageCollectInput {
+  element: Element;
+}
+
+function targetInfo(element: Element): TargetInfo | null {
+  if (element.matches('img[data-r2-key]')) {
+    const assetKey = element.getAttribute('data-r2-key') ?? '';
+    if (!assetKey) return null;
+    return {
+      element,
+      targetType: 'image',
+      blockAnchor: element.closest('[data-block-id]')?.getAttribute('data-block-id') ?? 'block-0',
+      assetKey,
+      quote: element.getAttribute('alt') ?? '图片',
+    };
+  }
+  if (element.matches('.mermaid-block[data-mermaid-hash]')) {
+    const assetKey = element.getAttribute('data-mermaid-hash') ?? '';
+    if (!assetKey) return null;
+    return {
+      element,
+      targetType: 'mermaid',
+      blockAnchor: element.closest('[data-block-id]')?.getAttribute('data-block-id') ?? 'block-0',
+      assetKey,
+      quote: 'Mermaid 图表',
+    };
+  }
+  return null;
+}
+
+function isCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  try {
+    return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+  } catch {
+    return false;
+  }
+}
+
+export function ImageActions({ annotations, onCollect, onToast, onError }: ImageActionsProps) {
+  const [hover, setHover] = useState<{ info: TargetInfo; rect: DOMRect } | null>(null);
+  const [sheet, setSheet] = useState<TargetInfo | null>(null);
+  const [lightbox, setLightbox] = useState<TargetInfo | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const hoverRef = useRef<Element | null>(null);
+  const longPressRef = useRef<{ timer: number; x: number; y: number; element: Element } | null>(null);
+
+  const collectedKeys = new Set(
+    annotations
+      .filter((item) => item.targetType === 'image' || item.targetType === 'mermaid')
+      .map((item) => `${item.targetType}:${item.assetKey}`),
+  );
+
+  // Desktop: hover corner toolbar over images / mermaid diagrams.
+  useEffect(() => {
+    if (isCoarsePointer()) return;
+    const onMove = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('.image-actions-bar')) return;
+      const el = target?.closest(IMAGE_SELECTOR) ?? null;
+      if (el === hoverRef.current) return;
+      hoverRef.current = el;
+      if (!el) {
+        setHover(null);
+        return;
+      }
+      const info = targetInfo(el);
+      setHover(info ? { info, rect: el.getBoundingClientRect() } : null);
+    };
+    const hide = () => {
+      hoverRef.current = null;
+      setHover(null);
+    };
+    document.addEventListener('mousemove', onMove);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      document.removeEventListener('mousemove', onMove);
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, []);
+
+  // Touch: long press (450ms, cancelled by >10px movement) opens the bottom action sheet.
+  useEffect(() => {
+    const clear = () => {
+      if (longPressRef.current) window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current = null;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest('.md-content')) return;
+      const el = target.closest(IMAGE_SELECTOR);
+      if (!el) return;
+      const info = targetInfo(el);
+      if (!info) return;
+      clear();
+      longPressRef.current = {
+        element: el,
+        x: event.clientX,
+        y: event.clientY,
+        timer: window.setTimeout(() => {
+          longPressRef.current = null;
+          try {
+            navigator.vibrate?.(10);
+          } catch {
+            // vibration is optional
+          }
+          setSheet(info);
+        }, LONG_PRESS_MS),
+      };
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      const state = longPressRef.current;
+      if (!state) return;
+      if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > MOVE_CANCEL_PX) clear();
+    };
+    const onPointerEnd = () => clear();
+    const onContextMenu = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(IMAGE_SELECTOR)) {
+        // Keep the browser menu for desktop; suppress it on touch long-press targets.
+        if (isCoarsePointer()) event.preventDefault();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointermove', onPointerMove, { passive: true });
+    document.addEventListener('pointerup', onPointerEnd);
+    document.addEventListener('pointercancel', onPointerEnd);
+    document.addEventListener('contextmenu', onContextMenu);
+    return () => {
+      clear();
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('pointerup', onPointerEnd);
+      document.removeEventListener('pointercancel', onPointerEnd);
+      document.removeEventListener('contextmenu', onContextMenu);
+    };
+  }, []);
+
+  const collect = useCallback(
+    async (info: TargetInfo) => {
+      if (busy) return;
+      const key = `${info.targetType}:${info.assetKey}`;
+      if (collectedKeys.has(key)) {
+        onToast('已在摘录中');
+        setSheet(null);
+        return;
+      }
+      setBusy(true);
+      try {
+        await onCollect({
+          targetType: info.targetType,
+          blockAnchor: info.blockAnchor,
+          assetKey: info.assetKey,
+          quote: info.quote,
+        });
+        onToast('已收藏');
+        setSheet(null);
+      } catch (error: unknown) {
+        onError(error instanceof Error && error.message ? error.message : '收藏失败');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, collectedKeys, onCollect, onError, onToast],
+  );
+
+  const openLightbox = (info: TargetInfo) => {
+    setZoom(1);
+    setLightbox(info);
+    setSheet(null);
+  };
+
+  const hoverInfo = hover?.info ?? null;
+  const hoverCollected = hoverInfo ? collectedKeys.has(`${hoverInfo.targetType}:${hoverInfo.assetKey}`) : false;
+  const sheetCollected = sheet ? collectedKeys.has(`${sheet.targetType}:${sheet.assetKey}`) : false;
+
+  return (
+    <>
+      {hover && hoverInfo && hoverInfo.element.isConnected ? (
+        <div
+          className="image-actions-bar"
+          role="toolbar"
+          aria-label="图片操作"
+          style={{
+            top: Math.max(8, hover.rect.top + 8),
+            left: Math.max(8, Math.min(window.innerWidth - 116, hover.rect.right - 108)),
+          }}
+        >
+          <button
+            type="button"
+            className="image-actions-btn"
+            aria-label={hoverCollected ? '已收藏此图' : '收藏此图'}
+            title={hoverCollected ? '已收藏' : '收藏'}
+            onClick={() => void collect(hoverInfo)}
+            disabled={busy}
+          >
+            {hoverCollected ? <Check size={15} aria-hidden="true" /> : <Bookmark size={15} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="image-actions-btn"
+            aria-label="看大图"
+            title="看大图"
+            onClick={() => openLightbox(hoverInfo)}
+          >
+            <Maximize2 size={15} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
+      {sheet ? (
+        <>
+          <div className="image-sheet-backdrop" onClick={() => setSheet(null)} />
+          <div className="image-sheet" role="dialog" aria-label="图片操作">
+            <div className="image-sheet-handle" aria-hidden="true" />
+            <div className="image-sheet-preview">
+              {sheet.targetType === 'image' ? (
+                <img src={sheet.element.getAttribute('src') ?? ''} alt="" />
+              ) : (
+                <span className="image-sheet-mermaid">Mermaid 图表</span>
+              )}
+              <div className="image-sheet-meta">
+                <div className="image-sheet-title">{sheet.quote || '图片'}</div>
+                <div className="image-sheet-sub">
+                  {sheet.targetType === 'mermaid' ? '图表' : '图片'} · 长按图片触发
+                </div>
+              </div>
+            </div>
+            <div className="image-sheet-actions">
+              <button type="button" className="image-sheet-action" onClick={() => void collect(sheet)} disabled={busy}>
+                {sheetCollected ? <Check size={20} aria-hidden="true" /> : <Bookmark size={20} aria-hidden="true" />}
+                {sheetCollected ? '已收藏' : '收藏此图'}
+              </button>
+              <button type="button" className="image-sheet-action" onClick={() => openLightbox(sheet)}>
+                <Maximize2 size={20} aria-hidden="true" />
+                看大图
+              </button>
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {lightbox ? (
+        <div className="image-lightbox" role="dialog" aria-label="看大图">
+          <div className="image-lightbox-backdrop" onClick={() => setLightbox(null)} />
+          <div className="image-lightbox-stage" onClick={(event) => event.stopPropagation()}>
+            <div className="image-lightbox-toolbar">
+              <button type="button" className="icon-btn" aria-label="缩小" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
+                <Minus size={17} aria-hidden="true" />
+              </button>
+              <span className="image-lightbox-zoom">{Math.round(zoom * 100)}%</span>
+              <button type="button" className="icon-btn" aria-label="放大" onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
+                <Plus size={17} aria-hidden="true" />
+              </button>
+              <span style={{ flex: 1 }} />
+              {lightbox.targetType === 'image' ? (
+                <a
+                  className="icon-btn"
+                  href={lightbox.element.getAttribute('src') ?? '#'}
+                  aria-label="下载原图"
+                  title="下载原图"
+                  download
+                >
+                  <Maximize2 size={16} aria-hidden="true" />
+                </a>
+              ) : null}
+              <button type="button" className="icon-btn" aria-label="关闭大图" onClick={() => setLightbox(null)}>
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="image-lightbox-content">
+              {lightbox.targetType === 'image' ? (
+                <img
+                  src={lightbox.element.getAttribute('src') ?? ''}
+                  alt={lightbox.quote}
+                  style={{ transform: `scale(${zoom})` }}
+                />
+              ) : (
+                <div
+                  className="image-lightbox-mermaid"
+                  style={{ transform: `scale(${zoom})` }}
+                  dangerouslySetInnerHTML={{ __html: lightbox.element.innerHTML }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

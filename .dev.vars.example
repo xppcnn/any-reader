@@ -3,3 +3,9 @@ AUTH_USERNAME=owner
 AUTH_PASSWORD=change-me-to-a-strong-password
 # Optional: separate HMAC signing secret; derived from credentials when omitted
 # SESSION_SECRET=generate-a-long-random-string
+# Optional AI companion (OpenCode Console inference); set the key as a Wrangler secret:
+#   npx wrangler secret put AI_API_KEY
+# Local dev can put AI_API_KEY here (never commit .dev.vars)
+# AI_BASE_URL=https://opencode.ai/inference/openai/v1/chat/completions
+# AI_MODEL=deepseek-v4.1-flash
+# AI_API_KEY=sk-...
