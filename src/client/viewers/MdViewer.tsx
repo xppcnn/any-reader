@@ -1,13 +1,20 @@
 import { Calendar, Clock } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { MouseEvent } from 'react';
+import type { TranslationMode } from '../../shared/translation';
 import type { Annotation } from '../../shared/types';
 import { safeDecode } from '../../shared/path';
 import { applyAnnotationHighlights } from '../annotations/highlight';
 import { tagBlocks } from '../progress';
 import { clearTextMarks } from '../text-marks';
+import type { TranslationStats } from '../translation/controller';
+import { useBilingualTranslation } from '../translation/useBilingualTranslation';
 import type { RenderedMarkdown } from './md-renderer';
 import { renderMermaidBlocks } from './mermaid';
+
+export interface MdTranslationHandle {
+  retranslate: () => Promise<void>;
+}
 
 export interface MdViewerProps {
   docPath: string;
@@ -19,6 +26,11 @@ export interface MdViewerProps {
   annotations?: Annotation[];
   onAnnotationClick?: (annotation: Annotation, element: HTMLElement) => void;
   onUnresolved?: (ids: Set<string>) => void;
+  translationMode?: TranslationMode;
+  translationEnabled?: boolean;
+  onTranslationStats?: (stats: TranslationStats) => void;
+  onTranslationHandle?: (handle: MdTranslationHandle | null) => void;
+  onUnauthorized?: () => void;
 }
 
 async function copyCode(button: HTMLButtonElement): Promise<void> {
@@ -45,10 +57,34 @@ export function MdViewer({
   annotations = [],
   onAnnotationClick,
   onUnresolved,
+  translationMode = 'original',
+  translationEnabled = false,
+  onTranslationStats,
+  onTranslationHandle,
+  onUnauthorized,
 }: MdViewerProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const onUnresolvedRef = useRef(onUnresolved);
   onUnresolvedRef.current = onUnresolved;
+
+  const { retranslate } = useBilingualTranslation({
+    docPath,
+    renderedHtml: rendered.html,
+    contentRef,
+    mode: translationMode,
+    enabled: translationEnabled,
+    onStatsChange: onTranslationStats,
+    onUnauthorized,
+  });
+
+  useEffect(() => {
+    if (!translationEnabled) {
+      onTranslationHandle?.(null);
+      return;
+    }
+    onTranslationHandle?.({ retranslate });
+    return () => onTranslationHandle?.(null);
+  }, [translationEnabled, retranslate, onTranslationHandle]);
 
   useEffect(() => {
     const container = contentRef.current;

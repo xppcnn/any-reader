@@ -23,8 +23,14 @@
   ],
   "vars": {
     "AI_BASE_URL": "https://opencode.ai/inference/openai/v1/chat/completions",
-    "AI_MODEL": "deepseek-v4.1-flash"
+    "AI_MODEL": "deepseek-v4.1-flash",
+    "CLIP_ALLOWED_HOSTS": "claude.dev"
   },
+  "queues": {
+    "producers": [{ "binding": "CLIPS_QUEUE", "queue": "any-reader-clips" }],
+    "consumers": [{ "queue": "any-reader-clips", "max_batch_size": 1, "max_batch_timeout": 5, "max_retries": 3 }]
+  },
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": {
     "enabled": true
   },

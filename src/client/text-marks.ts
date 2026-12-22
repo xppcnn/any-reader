@@ -12,6 +12,11 @@ interface TextNodeInfo {
   end: number;
 }
 
+function isInsideTranslation(node: Node): boolean {
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return Boolean(el?.closest('[data-bilingual-tr]'));
+}
+
 function collectTextNodes(container: HTMLElement): TextNodeInfo[] {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   const nodes: TextNodeInfo[] = [];
@@ -19,10 +24,12 @@ function collectTextNodes(container: HTMLElement): TextNodeInfo[] {
   let current: Node | null = walker.nextNode();
   while (current) {
     const text = current as Text;
-    const length = text.data.length;
-    if (length > 0) {
-      nodes.push({ node: text, start: offset, end: offset + length });
-      offset += length;
+    if (!isInsideTranslation(text)) {
+      const length = text.data.length;
+      if (length > 0) {
+        nodes.push({ node: text, start: offset, end: offset + length });
+        offset += length;
+      }
     }
     current = walker.nextNode();
   }
@@ -32,6 +39,7 @@ function collectTextNodes(container: HTMLElement): TextNodeInfo[] {
 function unwrapNamespace(container: HTMLElement, namespace: string): void {
   const marks = Array.from(container.querySelectorAll<HTMLElement>(`mark[data-text-mark="${namespace}"]`));
   for (const mark of marks) {
+    if (isInsideTranslation(mark)) continue;
     const parent = mark.parentNode;
     if (!parent) continue;
     while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
@@ -88,7 +96,12 @@ export function clearTextMarks(container: HTMLElement | null, namespace: string)
   unwrapNamespace(container, namespace);
 }
 
-/** Concatenated text of a container's text nodes, identical to the offsets accepted by applyTextMarks. */
+/** Concatenated text of a container's original text nodes (excluding bilingual translation nodes), identical to applyTextMarks offsets. */
 export function containerText(container: Node): string {
+  if (container instanceof HTMLElement && container.querySelector('[data-bilingual-tr]')) {
+    return collectTextNodes(container)
+      .map((info) => info.node.data)
+      .join('');
+  }
   return container.textContent ?? '';
 }

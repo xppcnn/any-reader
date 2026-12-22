@@ -1,6 +1,7 @@
-import { Bookmark, BookOpen, ListTree, Settings, Sparkles, X } from 'lucide-react';
+import { Bookmark, BookOpen, Languages, ListTree, Settings, Sparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import type { TranslationMode } from '../shared/translation';
 import type { Annotation, AnnotationQAEntry } from '../shared/types';
 import type { SelectionPayload } from './annotations/selection';
 import { isValidKey } from '../shared/path';
@@ -27,15 +28,24 @@ import { SelectionActionBar } from './components/SelectionActionBar';
 import { AskPanel } from './components/AskPanel';
 import { buildImageAskTarget, contextForFreeAsk, contextFromPdfPage, contextFromTextSelection, type AskTarget } from './ai/context';
 import { Bookshelf } from './components/Bookshelf';
+import { ClipPanel } from './components/ClipPanel';
+import { extractSharedUrls } from '../shared/clips';
 import { LoginView } from './components/LoginView';
 import { MobileRadialMenu, type RadialMenuItem } from './components/MobileRadialMenu';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarTree } from './components/SidebarTree';
 import { TopBar, type FontSize } from './components/TopBar';
 import { TocPanel } from './components/TocPanel';
+import { TranslationBar } from './components/TranslationBar';
 import { estimateReadingMinutes } from './format';
 import { buildReaderUrl, parseReaderLocation } from './url';
-import { MdViewer } from './viewers/MdViewer';
+import { MdViewer, type MdTranslationHandle } from './viewers/MdViewer';
+import type { TranslationStats } from './translation/controller';
+import {
+  EMPTY_TRANSLATION_STATS,
+  readPreferredTranslationMode,
+  savePreferredTranslationMode,
+} from './translation/useBilingualTranslation';
 import { PdfNavPanel } from './components/PdfNavPanel';
 import { PlainTextViewer } from './viewers/PlainTextViewer';
 import { UnsupportedViewer } from './viewers/UnsupportedViewer';
@@ -100,6 +110,8 @@ export default function App() {
   const [askTarget, setAskTarget] = useState<AskTarget | null>(null);
   const [askSession, setAskSession] = useState(0);
   const [shelfAnnotations, setShelfAnnotations] = useState(false);
+  const initialClipUrls = useMemo(() => extractSharedUrls(new URLSearchParams(window.location.search)), []);
+  const [clipsOpen, setClipsOpen] = useState(initialClipUrls.length > 0);
   const [toast, setToast] = useState<string | null>(null);
   const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; left: number } | null>(null);
   const pendingJumpRef = useRef<Annotation | null>(null);
@@ -107,11 +119,19 @@ export default function App() {
   const [pdfInfo, setPdfInfo] = useState<{ total: number; current: number }>({ total: 0, current: 1 });
   const [pdfReady, setPdfReady] = useState(false);
   const pdfControllerRef = useRef<PdfController | null>(null);
+  const [trBarOpen, setTrBarOpen] = useState(false);
+  const [trMode, setTrMode] = useState<TranslationMode>('original');
+  const [trStats, setTrStats] = useState<TranslationStats>(EMPTY_TRANSLATION_STATS);
+  const trHandleRef = useRef<MdTranslationHandle | null>(null);
 
   useEffect(() => {
     setPdfReady(false);
     setPdfInfo({ total: 0, current: 1 });
     pdfControllerRef.current = null;
+    setTrBarOpen(false);
+    setTrMode('original');
+    setTrStats(EMPTY_TRANSLATION_STATS);
+    trHandleRef.current = null;
   }, [docPath]);
 
   useEffect(() => {
@@ -131,6 +151,14 @@ export default function App() {
       // ignore unavailable storage
     }
   }, [fontSize]);
+
+  useEffect(() => {
+    if (initialClipUrls.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    for (const key of ['clip', 'url', 'text', 'title']) params.delete(key);
+    const query = params.toString();
+    window.history.replaceState({}, '', (query ? `/?${query}` : '/') + window.location.hash);
+  }, [initialClipUrls]);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,6 +187,11 @@ export default function App() {
       const next = parseReaderLocation(window.location.search, window.location.hash);
       setDocPath(next.file);
       setDocHash(next.hash);
+      setDocState(next.file ? { status: 'loading' } : { status: 'idle' });
+      setTrBarOpen(false);
+      setTrMode('original');
+      setTrStats(EMPTY_TRANSLATION_STATS);
+      trHandleRef.current = null;
       setDrawer(null);
       setSettingsOpen(false);
     };
@@ -221,6 +254,11 @@ export default function App() {
     if (!isValidKey(path)) return;
     setDocPath(path);
     setDocHash(hash ?? null);
+    setDocState({ status: 'loading' });
+    setTrBarOpen(false);
+    setTrMode('original');
+    setTrStats(EMPTY_TRANSLATION_STATS);
+    trHandleRef.current = null;
     setDrawer(null);
     setSettingsOpen(false);
     window.history.pushState({}, '', buildReaderUrl(path, hash));
@@ -230,6 +268,10 @@ export default function App() {
     setDocPath(null);
     setDocHash(null);
     setDocState({ status: 'idle' });
+    setTrBarOpen(false);
+    setTrMode('original');
+    setTrStats(EMPTY_TRANSLATION_STATS);
+    trHandleRef.current = null;
     setDrawer(null);
     setSettingsOpen(false);
     window.history.pushState({}, '', '/');
@@ -390,7 +432,44 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleTranslate = useCallback(() => {
+    setTrBarOpen((open) => {
+      if (open) {
+        setTrMode('original');
+        return false;
+      }
+      setTrMode(readPreferredTranslationMode());
+      return true;
+    });
+  }, []);
+
+  const handleChangeTrMode = useCallback((next: TranslationMode) => {
+    setTrMode(next);
+    if (next === 'bilingual' || next === 'translated') {
+      savePreferredTranslationMode(next);
+    }
+  }, []);
+
+  const handleCloseTrBar = useCallback(() => {
+    setTrBarOpen(false);
+    setTrMode('original');
+  }, []);
+
+  const handleRetranslate = useCallback(() => {
+    if (!trHandleRef.current) return;
+    if (trMode === 'original') setTrMode(readPreferredTranslationMode());
+    notify('正在重新翻译…');
+    void trHandleRef.current.retranslate();
+  }, [trMode, notify]);
+
+  const handleTranslationHandle = useCallback((handle: MdTranslationHandle | null) => {
+    trHandleRef.current = handle;
+  }, []);
+
   const jumpToAnnotation = useCallback((annotation: Annotation) => {
+    if (annotation.targetType === 'text') {
+      setTrMode((current) => (current === 'translated' ? 'bilingual' : current));
+    }
     const flash = (element: Element) => {
       element.scrollIntoView({ behavior: 'smooth', block: 'center' });
       element.classList.add('is-flash');
@@ -403,13 +482,13 @@ export default function App() {
     let attempts = 0;
     const locate = () => {
       const mark = document.querySelector<HTMLElement>(selector);
-      if (mark) {
+      if (mark && mark.getClientRects().length > 0) {
         flash(mark);
         return;
       }
       if (attempts === 2 || attempts === 12) {
         const block = document.querySelector<HTMLElement>(blockSelector);
-        if (block) block.scrollIntoView({ block: 'start' });
+        if (block && block.getClientRects().length > 0) block.scrollIntoView({ block: 'start' });
       }
       attempts += 1;
       if (attempts < 30) window.setTimeout(locate, 80);
@@ -594,6 +673,7 @@ export default function App() {
               onOpenBook={openBookDefault}
               shelfAnnotations={shelfAnnotations}
               onToggleShelfAnnotations={() => setShelfAnnotations((value) => !value)}
+              onOpenClips={() => setClipsOpen(true)}
             />
             <div className="shelf-scroll">
               {shelfAnnotations ? (
@@ -604,6 +684,7 @@ export default function App() {
             </div>
           </div>
         </div>
+        {clipsOpen ? <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} /> : null}
         {settingsPanel}
       </>
     );
@@ -636,6 +717,11 @@ export default function App() {
         annotations={annotations}
         onAnnotationClick={handleAnnotationClick}
         onUnresolved={handleUnresolved}
+        translationMode={trMode}
+        translationEnabled={aiEnabled}
+        onTranslationStats={setTrStats}
+        onTranslationHandle={handleTranslationHandle}
+        onUnauthorized={handleUnauthorized}
       />
     );
   } else if (kind === 'pdf') {
@@ -698,6 +784,17 @@ export default function App() {
       badge: annotations.length,
       onSelect: () => setDrawer('annotations'),
     },
+    ...(aiEnabled && kind === 'markdown'
+      ? [
+          {
+            id: 'translate',
+            label: '翻译',
+            icon: <Languages size={19} aria-hidden="true" />,
+            accent: trBarOpen,
+            onSelect: handleToggleTranslate,
+          },
+        ]
+      : []),
     ...(aiEnabled
       ? [
           {
@@ -718,7 +815,7 @@ export default function App() {
   ];
 
   const radialHidden = Boolean(
-    drawer || askTarget || settingsOpen || bubble || selectionActive || imageOverlayActive,
+    drawer || askTarget || settingsOpen || bubble || selectionActive || imageOverlayActive || clipsOpen,
   );
 
   return (
@@ -757,17 +854,35 @@ export default function App() {
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenShelf={openShelf}
             onOpenBook={openBookDefault}
+            onOpenClips={() => setClipsOpen(true)}
             annotationsOpen={annotationsOpen}
             annotationsCount={annotations.length}
             onToggleAnnotations={toggleAnnotationsPanel}
+            translateOpen={trBarOpen}
+            onToggleTranslate={kind === 'markdown' && aiEnabled ? handleToggleTranslate : undefined}
           />
+          {kind === 'markdown' && aiEnabled && trBarOpen && docState.status === 'ready' ? (
+            <TranslationBar
+              mode={trMode}
+              stats={trStats}
+              onChangeMode={handleChangeTrMode}
+              onRetranslate={handleRetranslate}
+              onClose={handleCloseTrBar}
+            />
+          ) : null}
           {toast && !restoredNotice ? (
-            <div className="restore-toast reader-toast" role="status">
+            <div
+              className={`restore-toast reader-toast${kind === 'markdown' && aiEnabled && trBarOpen && docState.status === 'ready' ? ' below-tr-bar' : ''}`}
+              role="status"
+            >
               {toast}
             </div>
           ) : null}
           {restoredNotice ? (
-            <div className="restore-toast" role="status">
+            <div
+              className={`restore-toast${kind === 'markdown' && aiEnabled && trBarOpen && docState.status === 'ready' ? ' below-tr-bar' : ''}`}
+              role="status"
+            >
               <span>已恢复到上次阅读位置</span>
               <button type="button" className="restore-toast-action" onClick={resetToTop}>
                 回到顶部
@@ -944,6 +1059,7 @@ export default function App() {
         ) : null}
       </div>
       <MobileRadialMenu items={radialItems} hidden={radialHidden} />
+      {clipsOpen ? <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} /> : null}
       {settingsPanel}
     </>
   );

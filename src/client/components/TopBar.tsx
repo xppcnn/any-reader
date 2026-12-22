@@ -1,4 +1,4 @@
-import { Bookmark, BookOpen, ChevronRight, List, PanelLeft, Settings } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronRight, Languages, List, PanelLeft, Scissors, Settings } from 'lucide-react';
 import { bookCrumb } from '../bookshelf';
 
 export type FontSize = 'sm' | 'md' | 'lg';
@@ -19,6 +19,9 @@ export interface TopBarProps {
   onToggleShelfAnnotations?: () => void;
   onOpenShelf: () => void;
   onOpenBook: (bookName: string) => void;
+  onOpenClips?: () => void;
+  translateOpen?: boolean;
+  onToggleTranslate?: () => void;
 }
 
 const FONT_SIZES: Array<{ value: FontSize; label: string }> = [
@@ -43,6 +46,9 @@ export function TopBar({
   onToggleAnnotations,
   shelfAnnotations = false,
   onToggleShelfAnnotations,
+  onOpenClips,
+  translateOpen = false,
+  onToggleTranslate,
 }: TopBarProps) {
   const { bookName, fileName } = bookCrumb(docPath);
 
@@ -61,6 +67,7 @@ export function TopBar({
             <span className="crumb-current">书架</span>
           </div>
           <div className="topbar-spacer" />
+          {onOpenClips ? (<button className="icon-btn" type="button" aria-label="稍后阅读" title="稍后阅读" onClick={onOpenClips}><Scissors size={17} aria-hidden="true" /></button>) : null}
           {onToggleShelfAnnotations ? (
             <button
               className="icon-btn"
@@ -81,6 +88,7 @@ export function TopBar({
         <header className="topbar-mobile">
           <span className="m-spacer" aria-hidden="true" />
           <div className="m-title">书架</div>
+          {onOpenClips ? (<button className="icon-btn" type="button" aria-label="稍后阅读" title="稍后阅读" onClick={onOpenClips}><Scissors size={19} aria-hidden="true" /></button>) : null}
           {onToggleShelfAnnotations ? (
             <button
               className="icon-btn"
@@ -135,6 +143,18 @@ export function TopBar({
             </button>
           ))}
         </div>
+        {onToggleTranslate ? (
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="中英对照翻译"
+            aria-pressed={translateOpen}
+            title="中英对照翻译"
+            onClick={onToggleTranslate}
+          >
+            <Languages size={17} aria-hidden="true" />
+          </button>
+        ) : null}
         <button
           className="icon-btn"
           type="button"

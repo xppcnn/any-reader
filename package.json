@@ -26,10 +26,12 @@
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
+    "defuddle": "^0.19.13",
     "dompurify": "^3.5.1",
     "highlight.js": "^11.13.0",
     "hono": "^4.13.27",
     "katex": "^0.16.47",
+    "linkedom": "^0.18.15",
     "lucide-react": "^1.94.0",
     "markdown-it": "^14.3.4",
     "markdown-it-anchor": "^10.1.0",

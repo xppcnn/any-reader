@@ -1,4 +1,5 @@
 import type { ProgressKind } from '../../shared/types';
+import { containerText } from '../text-marks';
 import { buildTextAnchor, lineAnchor } from './anchor';
 
 export interface SelectionPayload {
@@ -28,11 +29,18 @@ function elementFor(node: Node): Element | null {
   return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
 }
 
-/** Character offset of a DOM boundary point relative to the start of `root`'s text. */
+/** Character offset of a DOM boundary point relative to the start of `root`'s original text (skipping translation nodes). */
 export function boundaryOffset(root: Node, node: Node, offset: number): number {
   const range = document.createRange();
   range.setStart(root, 0);
   range.setEnd(node, offset);
+  if (root instanceof Element && root.querySelector('[data-bilingual-tr]')) {
+    const fragment = range.cloneContents();
+    for (const tr of Array.from(fragment.querySelectorAll('[data-bilingual-tr]'))) {
+      tr.remove();
+    }
+    return fragment.textContent?.length ?? 0;
+  }
   return range.toString().length;
 }
 
@@ -65,6 +73,7 @@ export function resolveSelectionRoot(
   if (!startEl || !endEl) return null;
 
   if (docKind === 'markdown') {
+    if (startEl.closest('[data-bilingual-tr]') || endEl.closest('[data-bilingual-tr]')) return null;
     const block = startEl.closest<HTMLElement>('.md-content [data-block-id]');
     if (!block || !block.contains(endEl) || !block.contains(range.endContainer)) return null;
     // Range endpoints must be inside the block as well (the end element check alone misses text nodes).
@@ -100,7 +109,7 @@ export function readSelection(docKind: ProgressKind): SelectionInfo | null {
   const resolved = resolveSelectionRoot(docKind, range);
   if (!resolved) return null;
 
-  const fullText = resolved.root.textContent ?? '';
+  const fullText = containerText(resolved.root);
   let start = boundaryOffset(resolved.root, range.startContainer, range.startOffset);
   let end = boundaryOffset(resolved.root, range.endContainer, range.endOffset);
   if (end <= start) return null;

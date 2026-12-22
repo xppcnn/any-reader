@@ -25,6 +25,8 @@ import {
 import { handleAsk, isAiConfigured, MAX_BODY_CHARS, validateAskInput } from './ai';
 import { createQaHistory, deleteQaHistory, listQaHistory, parseQaLimit, validateQaInput } from './qa';
 import { isValidKey, isValidPrefix } from '../shared/path';
+import { processClip, registerClipRoutes, sweepClips, type ClipJob } from './clips';
+import { registerTranslationRoutes } from './translations';
 import './env';
 
 export const app = new Hono<{ Bindings: Env }>();
@@ -241,6 +243,21 @@ app.post('/api/ai/ask', requireOwner, async (c) => {
   return handleAsk(c.env, parsed.value, c.req.raw.signal);
 });
 
+registerClipRoutes(app);
+registerTranslationRoutes(app);
+
 app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404));
 
-export default app;
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    for (const message of batch.messages) {
+      const body = message.body as ClipJob;
+      try { await processClip(env, body); }
+      catch { message.retry(); }
+    }
+  },
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(sweepClips(env));
+  },
+} satisfies ExportedHandler<Env>;

@@ -1,0 +1,176 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { processClip, sweepClips, type ClipJob } from '../src/worker/clips';
+import { makeEnv, loginCookie, requestWithCookie } from './helpers/test-env';
+import { FakeR2Bucket } from './helpers/fake-r2';
+
+class SqliteStatement {
+  private args: unknown[] = [];
+  constructor(private readonly db: SqliteD1, private readonly statement: StatementSync, private readonly sql: string) {}
+  bind(...args: unknown[]) { this.args = args; return this; }
+  get(...args: unknown[]) { return this.statement.get(...(args as never[])); }
+  async first<T>() { return (this.statement.get(...(this.args as never[])) ?? null) as T | null; }
+  async all<T>() { return { results: this.statement.all(...(this.args as never[])) as T[] }; }
+  async run() {
+    if (this.db.failNextTitleUpdate && this.sql.includes('SET title = ?')) { this.db.failNextTitleUpdate = false; throw new Error('模拟 D1 回写失败'); }
+    const result = this.statement.run(...(this.args as never[]));
+    return { success: true, meta: { changes: Number(result.changes) } };
+  }
+}
+class SqliteD1 {
+  private readonly db = new DatabaseSync(':memory:');
+  failNextTitleUpdate = false;
+  constructor() { this.db.exec(readFileSync(new URL('../migrations/0003_clips.sql', import.meta.url), 'utf8')); }
+  prepare(sql: string): SqliteStatement { return new SqliteStatement(this, this.db.prepare(sql), sql); }
+}
+const ORIGIN = { Origin: 'http://localhost' };
+const articleHtml = '<!doctype html><html><head><title>测试文章</title></head><body><article><h1>测试文章</h1><p>' +
+  '这是用于验证收藏、后台解析和故障恢复的可读正文。'.repeat(6) + '</p><p>第二段内容。</p><img src="https://cdn.example/a.png"></article></body></html>';
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+
+function setup(options: { allowed?: string; queueFails?: boolean } = {}) {
+  const bucket = new FakeR2Bucket();
+  const db = new SqliteD1();
+  const sent: ClipJob[] = [];
+  let queueFails = options.queueFails ?? false;
+  const queue = { send: async (job: ClipJob) => { if (queueFails) { queueFails = false; throw new Error('队列不可用'); } sent.push(job); } } as unknown as Queue<ClipJob>;
+  const env = makeEnv(bucket, db as never);
+  env.CLIP_ALLOWED_HOSTS = options.allowed ?? '';
+  env.CLIPS_QUEUE = queue;
+  return { env, bucket, db, sent };
+}
+async function postClip(env: Env, cookie: string, url: string, origin: string | null = 'http://localhost') {
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (origin) headers.set('Origin', origin);
+  return requestWithCookie(env, cookie, '/api/clips', { method: 'POST', headers, body: JSON.stringify({ url }) });
+}
+async function create(env: Env, cookie: string, url = 'https://blog.example/a?utm_source=test') {
+  const res = await postClip(env, cookie, url);
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { clip: { id: string } }).clip.id;
+}
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('clips API persistence', () => {
+  it('requires owner authentication and same-origin writes', async () => {
+    const { env, sent } = setup();
+    expect((await requestWithCookie(env, '', '/api/clips')).status).toBe(401);
+    const cookie = await loginCookie(env);
+    expect((await postClip(env, cookie, 'https://blog.example/a', null)).status).toBe(403);
+    expect((await postClip(env, cookie, 'https://blog.example/a', 'https://evil.example')).status).toBe(403);
+    expect((await postClip(env, cookie, 'javascript:alert(1)')).status).toBe(400);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('keeps one row for canonical duplicates and ignores tracking changes', async () => {
+    const { env, db, sent } = setup();
+    const cookie = await loginCookie(env);
+    const first = await postClip(env, cookie, 'https://blog.example/a?utm_medium=mail');
+    expect(first.status).toBe(201);
+    const second = await postClip(env, cookie, 'https://blog.example/a');
+    expect(second.status).toBe(200);
+    await expect(second.json()).resolves.toMatchObject({ created: false });
+    expect(sent).toHaveLength(1);
+    const rows = await db.prepare('SELECT id FROM clips').all() as { results: unknown[] };
+    expect(rows.results).toHaveLength(1);
+  });
+
+  it('persists the link when queue delivery fails, then sweep redelivers it', async () => {
+    const { env, db, sent } = setup({ queueFails: true });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie);
+    expect(sent).toHaveLength(0);
+    expect((await requestWithCookie(env, cookie, '/api/clips')).status).toBe(200);
+    db.prepare('UPDATE clips SET updated_at = 0').run();
+    await sweepClips(env);
+    expect(sent).toEqual([{ clipId: id, version: 1, attempt: 0 }]);
+  });
+
+  it('saves manual Markdown through authenticated upload and keeps it out of queue jobs', async () => {
+    const { env, sent } = setup();
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie);
+    const res = await requestWithCookie(env, cookie, `/api/clips/${id}/content`, {
+      method: 'PUT', headers: { ...ORIGIN, 'Content-Type': 'application/json' }, body: JSON.stringify({ markdown: '# 手动正文\n' }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as { clip: { filePath: string; status: string } };
+    expect(body.clip.status).toBe('partial');
+    const file = await requestWithCookie(env, cookie, `/api/file?path=${encodeURIComponent(body.clip.filePath)}`);
+    await expect(file.text()).resolves.toContain('# 手动正文');
+    expect(sent).toHaveLength(1); // only the original creation job
+  });
+});
+
+describe('clip worker faults', () => {
+  it('retries disallowed extraction three times without fetching, retaining the link', async () => {
+    const { env, db } = setup({ allowed: '' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await expect(processClip(env, { clipId: id, version: 1 })).rejects.toThrow('允许列表');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(db.prepare('SELECT status, attempts, file_path FROM clips WHERE id = ?').get(id)).toMatchObject({ status: 'failed', attempts: 3, file_path: '' });
+  });
+
+  it('does not steal an active lease, but reclaims an expired processing job', async () => {
+    const { env, db } = setup({ allowed: '' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie);
+    vi.stubGlobal('fetch', vi.fn());
+    db.prepare("UPDATE clips SET status = 'processing', lease_until = ? WHERE id = ?").bind(Date.now() + 60_000, id).run();
+    await processClip(env, { clipId: id, version: 1 });
+    expect(db.prepare('SELECT attempts, status FROM clips WHERE id = ?').get(id)).toMatchObject({ attempts: 0, status: 'processing' });
+    db.prepare("UPDATE clips SET lease_until = 1 WHERE id = ?").bind(id).run();
+    await expect(processClip(env, { clipId: id, version: 1 })).rejects.toThrow('允许列表');
+    expect(db.prepare('SELECT attempts, status FROM clips WHERE id = ?').get(id)).toMatchObject({ attempts: 1, status: 'queued' });
+  });
+
+  it('recovers when R2 was written but D1 metadata update failed', async () => {
+    const { env, db } = setup({ allowed: 'article.example' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://article.example/post');
+    vi.stubGlobal('fetch', async () => new Response(articleHtml.replace(/<img[^>]+>/, ''), { headers: { 'content-type': 'text/html' } }));
+    db.failNextTitleUpdate = true;
+    await expect(processClip(env, { clipId: id, version: 1 })).rejects.toThrow('模拟 D1 回写失败');
+    expect(db.prepare('SELECT status, file_path, attempts FROM clips WHERE id = ?').get(id)).toMatchObject({ status: 'queued', file_path: '', attempts: 1 });
+    await processClip(env, { clipId: id, version: 1 });
+    expect(db.prepare('SELECT status, file_path FROM clips WHERE id = ?').get(id)).toMatchObject({ status: 'ready' });
+  });
+
+  it('image-only retry downloads missing pictures without rewriting the article body', async () => {
+    const { env, db, bucket, sent } = setup({ allowed: 'article.example' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://article.example/post');
+    let articleFetches = 0;
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('https://article.example/')) { articleFetches += 1; return new Response(articleHtml, { headers: { 'content-type': 'text/html' } }); }
+      return new Response(png, { headers: { 'content-type': 'image/png' } });
+    });
+    await processClip(env, { clipId: id, version: 1 });
+    let row = db.prepare('SELECT status, file_path, images FROM clips WHERE id = ?').get(id) as { status: string; file_path: string; images: string };
+    expect(row.status).toBe('partial');
+    expect(JSON.parse(row.images)[0].status).toBe('failed');
+    const before = await bucket.get(row.file_path);
+    const beforeText = await before!.text();
+    const bodyBefore = beforeText.split(/\n[[]clip-img-/)[0];
+    env.CLIP_ALLOWED_HOSTS = 'article.example,cdn.example';
+    const retry = await requestWithCookie(env, cookie, `/api/clips/${id}/retry`, { method: 'POST', headers: ORIGIN });
+    expect(retry.status).toBe(200);
+    expect(sent.at(-1)).toMatchObject({ clipId: id, version: 2 });
+    await processClip(env, sent.at(-1)!);
+    row = db.prepare('SELECT status, file_path, images FROM clips WHERE id = ?').get(id) as typeof row;
+    expect(row.status).toBe('ready');
+    expect(JSON.parse(row.images)[0]).toMatchObject({ status: 'saved', key: expect.stringContaining('.assets/') });
+    expect(articleFetches).toBe(1);
+    const after = await (await bucket.get(row.file_path))!.text();
+    expect(after.split(/\n[[]clip-img-/)[0]).toBe(bodyBefore);
+    expect(after).toContain(']: <.assets/');
+  });
+});

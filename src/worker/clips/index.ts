@@ -1,0 +1,125 @@
+import type { Hono } from 'hono';
+import { requireOwner } from '../auth';
+import { applyImageDefinitions, imageWarning, normalizeClipUrl } from '../../shared/clips';
+import { createClip, getClip, listClips, retryClip, saveClipMarkdown } from './store';
+
+const UUID = /^[a-z0-9-]{8,64}$/;
+
+function allowedOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  return origin !== null && origin === new URL(request.url).origin;
+}
+
+export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
+  app.get('/api/clips', requireOwner, async (c) => {
+    const all = c.req.query('archived') === '1';
+    return c.json({ clips: await listClips(c.env.DB, all) });
+  });
+
+  app.post('/api/clips', requireOwner, async (c) => {
+    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+    let body: { url?: unknown };
+    try { body = await c.req.json(); } catch { return c.json({ error: '请求体格式错误' }, 400); }
+    if (typeof body.url !== 'string') return c.json({ error: '请输入网页地址' }, 400);
+    const canonical = normalizeClipUrl(body.url);
+    if (!canonical) return c.json({ error: '只支持不含账号密码的 HTTP(S) 网页地址' }, 400);
+    const now = Date.now();
+    const { clip, created } = await createClip(c.env.DB, canonical, canonical, now);
+    if (created && c.env.CLIPS_QUEUE) {
+      try { await c.env.CLIPS_QUEUE.send({ clipId: clip.id, version: 1, attempt: 0 }); }
+      catch { /* link is durable; scheduled scanner retries delivery */ }
+    }
+    return c.json({ clip, created }, created ? 201 : 200);
+  });
+
+  app.post('/api/clips/:id/retry', requireOwner, async (c) => {
+    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+    if (!UUID.test(c.req.param('id'))) return c.json({ error: '非法收藏 ID' }, 400);
+    const clip = await retryClip(c.env.DB, c.req.param('id'), Date.now());
+    if (!clip) return c.json({ error: '收藏不存在' }, 404);
+    if (c.env.CLIPS_QUEUE) {
+      try { await c.env.CLIPS_QUEUE.send({ clipId: clip.id, version: clip.version, attempt: 0 }); }
+      catch { /* scanner retries */ }
+    }
+    const { version: _version, ...record } = clip;
+    return c.json({ clip: record });
+  });
+
+  app.put('/api/clips/:id/content', requireOwner, async (c) => {
+    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+    const id = c.req.param('id');
+    if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
+    const clip = await getClip(c.env.DB, id);
+    if (!clip) return c.json({ error: '收藏不存在' }, 404);
+    let body: { title?: unknown; markdown?: unknown };
+    try { body = await c.req.json(); } catch { return c.json({ error: '请求体格式错误' }, 400); }
+    if (typeof body.markdown !== 'string' || !body.markdown.trim() || body.markdown.length > 400_000) return c.json({ error: '请粘贴 1–400000 字的正文' }, 400);
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 300) : clip.title;
+    try {
+      const saved = await saveClipMarkdown(c.env, clip, title, body.markdown.trim(), ['正文由手动补录'], 'partial', Date.now());
+      return c.json({ clip: saved });
+    } catch (error) { return c.json({ error: error instanceof Error ? error.message : '保存正文失败' }, 500); }
+  });
+
+  app.patch('/api/clips/:id/archive', requireOwner, async (c) => {
+    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+    const id = c.req.param('id');
+    if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
+    let body: { archived?: unknown };
+    try { body = await c.req.json(); } catch { return c.json({ error: '请求体格式错误' }, 400); }
+    if (typeof body.archived !== 'boolean') return c.json({ error: '参数错误' }, 400);
+    await c.env.DB.prepare('UPDATE clips SET archived_at = ?, updated_at = ? WHERE id = ?')
+      .bind(body.archived ? Date.now() : null, Date.now(), id).run();
+    const clip = await getClip(c.env.DB, id);
+    return clip ? c.json({ clip }) : c.json({ error: '收藏不存在' }, 404);
+  });
+}
+
+export interface ClipJob { clipId: string; version: number; attempt?: number }
+
+export async function processClip(env: Env, job: ClipJob): Promise<void> {
+  const now = Date.now();
+  const claimed = await env.DB.prepare("UPDATE clips SET status = 'processing', attempts = attempts + 1, lease_until = ?, updated_at = ? WHERE id = ? AND version = ? AND (status = 'queued' OR (status = 'processing' AND lease_until < ?)) RETURNING *")
+    .bind(now + 5 * 60_000, now, job.clipId, job.version, now).first<{ id: string; file_path: string; attempts: number }>();
+  if (!claimed) return;
+  try {
+    const clip = await getClip(env.DB, job.clipId);
+    if (!clip) return;
+    const { saveClipImages } = await import('./images');
+    const allowlist = env.CLIP_ALLOWED_HOSTS ?? '';
+    if (claimed.file_path) {
+      // Image-only retry: update the tail definitions, never the article body.
+      const object = await env.BUCKET.get(claimed.file_path);
+      if (!object) throw new Error('已保存的正文文件不存在');
+      const images = await saveClipImages(env, clip.id, clip.images, allowlist);
+      const warning = imageWarning(images);
+      const warnings = [...clip.warnings.filter((item) => !item.includes('张配图')), ...(warning ? [warning] : [])];
+      const updated = applyImageDefinitions(await object.text(), images);
+      await env.BUCKET.put(claimed.file_path, updated, { httpMetadata: { contentType: 'text/markdown; charset=utf-8' } });
+      await env.DB.prepare("UPDATE clips SET status = ?, warnings = ?, images = ?, error = '', lease_until = 0, updated_at = ? WHERE id = ?")
+        .bind(warnings.length ? 'partial' : 'ready', JSON.stringify(warnings), JSON.stringify(images), Date.now(), clip.id).run();
+      return;
+    }
+    const { fetchArticle } = await import('./extract');
+    const article = await fetchArticle(clip.sourceUrl, allowlist, clip.id);
+    const images = await saveClipImages(env, clip.id, article.images, allowlist);
+    const warning = imageWarning(images);
+    const warnings = [...article.warnings, ...(warning ? [warning] : [])];
+    await saveClipMarkdown(env, clip, article.title, applyImageDefinitions(article.markdown, images), warnings, warnings.length ? 'partial' : 'ready', Date.now(), images);
+  } catch (error) {
+    const message = error instanceof Error ? error.message.slice(0, 300) : '正文提取失败';
+    const final = claimed.attempts >= 3;
+    await env.DB.prepare("UPDATE clips SET status = ?, error = ?, lease_until = 0, updated_at = ? WHERE id = ? AND version = ?")
+      .bind(final ? 'failed' : 'queued', message, Date.now(), job.clipId, job.version).run();
+    throw error;
+  }
+}
+
+export async function sweepClips(env: Env): Promise<void> {
+  const cutoff = Date.now() - 60_000;
+  const { results } = await env.DB.prepare("SELECT id, version FROM clips WHERE version > 0 AND attempts < 3 AND ((status = 'queued' AND updated_at < ?) OR (status = 'processing' AND lease_until < ?)) LIMIT 20")
+    .bind(cutoff, Date.now()).all<{ id: string; version: number }>();
+  for (const row of results) {
+    try { await env.CLIPS_QUEUE?.send({ clipId: row.id, version: row.version, attempt: 0 }); } catch { /* next sweep */ }
+  }
+}

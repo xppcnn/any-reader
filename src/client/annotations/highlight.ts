@@ -1,5 +1,5 @@
 import type { Annotation } from '../../shared/types';
-import { applyTextMarks, clearTextMarks, type TextMarkRange } from '../text-marks';
+import { applyTextMarks, clearTextMarks, containerText, type TextMarkRange } from '../text-marks';
 import { resolveTextAnchor } from './anchor';
 
 export interface AnnotationHighlightResult {
@@ -38,7 +38,7 @@ export function buildAnnotationRanges(
  */
 export function applyAnnotationHighlights(container: HTMLElement | null, annotations: Annotation[]): AnnotationHighlightResult {
   if (!container) return { resolved: [], unresolved: [] };
-  const fullText = container.textContent ?? '';
+  const fullText = containerText(container);
   const { ranges, resolved, unresolved } = buildAnnotationRanges(fullText, annotations);
   if (ranges.length === 0) clearTextMarks(container, 'annotation');
   else applyTextMarks(container, ranges, 'annotation');

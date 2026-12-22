@@ -52,12 +52,13 @@ export function resolveAnchorIndex(blocks: Array<{ anchor: string }>, entry: Pic
   return Math.min(blocks.length - 1, Math.max(0, entry.index));
 }
 
-/** Tags the direct children of a rendered Markdown container with stable block anchors. */
+/** Tags the direct children of a rendered Markdown container with stable block anchors, ignoring translation siblings. */
 export function tagBlocks(container: HTMLElement): void {
   const seen = new Set<string>();
   let index = 0;
   for (const child of Array.from(container.children)) {
     if (!(child instanceof HTMLElement)) continue;
+    if (child.hasAttribute('data-bilingual-tr')) continue;
     const headingId = /^H[1-6]$/.test(child.tagName) ? child.id : '';
     let anchor = headingId ? `h:${headingId}` : `block-${index}`;
     if (anchor.length > 120) anchor = anchor.slice(0, 120);
@@ -161,10 +162,20 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, Math.round(value * 100) / 100));
 }
 
+function geometryTarget(element: HTMLElement): HTMLElement {
+  if (element.getAttribute('data-tr-orig-hidden') === '1') {
+    const next = element.nextElementSibling;
+    if (next instanceof HTMLElement && next.hasAttribute('data-bilingual-tr') && !next.hidden) {
+      return next;
+    }
+  }
+  return element;
+}
+
 function relativeMetrics(scroller: HTMLElement, elements: HTMLElement[], anchorFor: (el: HTMLElement, i: number) => string): BlockMetric[] {
   const scrollerTop = scroller.getBoundingClientRect().top;
   return elements.map((element, i) => {
-    const rect = element.getBoundingClientRect();
+    const rect = geometryTarget(element).getBoundingClientRect();
     return { anchor: anchorFor(element, i), top: rect.top - scrollerTop, height: Math.max(1, rect.height) };
   });
 }
@@ -195,7 +206,9 @@ export function measureScroller(scroller: HTMLElement, kind: ProgressKind): Prog
   const content = scroller.querySelector<HTMLElement>('.md-content');
   if (!content) return { kind, anchor: 'block-0', index: 0, fraction: 0, total: 0 };
   tagBlocks(content);
-  const blocks = Array.from(content.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
+  const blocks = Array.from(content.children).filter(
+    (child): child is HTMLElement => child instanceof HTMLElement && !child.hasAttribute('data-bilingual-tr'),
+  );
   const metrics = relativeMetrics(scroller, blocks, (el, i) => el.getAttribute('data-block-id') ?? `block-${i}`);
   if (metrics.length === 0) return { kind, anchor: 'block-0', index: 0, fraction: 0, total: 0 };
   const found = computeAnchorFromMetrics(metrics, lineOffsetFor(scroller));
@@ -232,7 +245,9 @@ export function restoreScroller(scroller: HTMLElement, kind: ProgressKind, entry
   const content = scroller.querySelector<HTMLElement>('.md-content');
   if (!content) return false;
   tagBlocks(content);
-  const blocks = Array.from(content.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
+  const blocks = Array.from(content.children).filter(
+    (child): child is HTMLElement => child instanceof HTMLElement && !child.hasAttribute('data-bilingual-tr'),
+  );
   const metrics = relativeMetrics(scroller, blocks, (el, i) => el.getAttribute('data-block-id') ?? `block-${i}`);
   const index = resolveAnchorIndex(metrics, entry);
   if (index < 0) return false;

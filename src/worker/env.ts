@@ -7,6 +7,8 @@ declare global {
     AI_MODEL?: string;
     AI_API_KEY?: string;
     DB: D1Database;
+    CLIPS_QUEUE?: Queue<import('./clips').ClipJob>;
+    CLIP_ALLOWED_HOSTS?: string;
   }
 }
 
