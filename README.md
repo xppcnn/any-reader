@@ -1,32 +1,32 @@
-# Any Reader — Phase 1
+# Any Reader
 
-跨端私有文档阅读器：把一整套 Markdown 目录、图片与附带文件放进私有 Cloudflare R2，通过 Cloudflare Workers + 内置单账号登录页，在公司电脑、个人电脑与手机上安全地阅读。
+跨端私有文档阅读器：把一整套 Markdown 目录、PDF、图片与剪藏文章放进私有 Cloudflare R2，通过 Cloudflare Workers + D1 + Queues 与内置单账号登录页，在公司电脑、个人电脑与手机上安全地阅读、摘录、AI 伴读与中英对照翻译。
 
-设计依据：`docs/phase1-design.md`（已确认的 Phase 1 设计文档）。
+设计文档：`docs/phase1-design.md`、`docs/phase2-design.md`、`docs/artideck/specs/2026-12-19-phase4-web-clipper-design.md`、`docs/artideck/specs/2026-12-21-bilingual-translation-design.md`、`docs/artideck/specs/2026-12-22-clipper-expansion-design.md`。
 
-## 功能范围（Phase 1 + Phase 2）
+## 功能范围（已上线）
 
 - **内置单账号登录页**：用户名 / 密码由环境变量或 Secret 提供，登录成功后签发 `HttpOnly; SameSite=Strict; Secure`（本地 HTTP 除外）的 HMAC-SHA256 签名 Cookie，7 天有效；退出即刻清除。
 - **私有 R2 目录树懒加载**：按层读取，自然排序（`ch2.md` 在 `ch10.md` 前），自动隐藏 `.DS_Store` 与 `.` 开头的隐藏项。
-- **私有 R2 文件代理**：严格路径校验，完整 `HTTP 206 Range` 支持（为 Phase 2 大 PDF 按需加载打底），`ETag` 透传、扩展名兜底 `Content-Type`、`.svg` 附加 `Content-Security-Policy: sandbox`。
-- **高保真 Markdown 阅读**：标准 GFM 相对路径（`./`、`../`，兼容空白/中文/百分号文件名）、YAML Frontmatter、KaTeX 公式、按需加载的 Mermaid 流程图（失败降级显示源码）、highlight.js 代码高亮、代码复制、相对图片与原始 HTML `<img>` 重写、相对 `.md` 互链 SPA 跳转与外链加固、DOMPurify 清洗、TOC 大纲与滚动跟随。
-- **书架首页**：登录后默认进入书架，顶层文件夹与根目录 `.md` 各算一本书（文件夹书卡显示直接文档数，单篇书卡显示文件大小）；点书卡直接进入阅读（文件夹默认打开自然排序第一篇，单篇直接打开该文件），面包屑可回到书架；空桶时给出上传引导。
-- **安静克制的双端阅读体验**：暖纸 / 墨夜双主题、三档字号、桌面三栏（目录 + 正文 + 大纲）与移动端目录/大纲抽屉（仅阅读页出现）、`?file=` URL 同步与浏览器前进/后退。
-- **全局设置**：书架与阅读页顶栏同一个设置齿轮入口（桌面右上角弹层 / 手机底部弹层），管理外观（暖纸 / 墨夜）、正文字号、当前账号与退出登录。
-- **跨端阅读进度（Phase 2）**：D1 表 `reading_progress` 以「块级锚点 + 块内比例」记录阅读位置（Markdown 按正文顶层块、纯文本按滚动比例、PDF 按页码 + 页内比例），最后写入为准；打开文档自动恢复并提示「已恢复到上次阅读位置 / 回到顶部」；书架书卡显示「已读 X / Y 篇 · 上次 …」或「单篇文档 · 已读 35% / 第 3 / 12 页」，点书卡直接续读该书最近阅读的一篇。
-- **PDF 在线阅读（Phase 2）**：pdf.js（`pdfjs-dist`）自托管 worker / cmaps / 字体 / wasm，连续滚动 + 视口虚拟化（仅渲染视口 ±800px 内的页），适宽 / 缩放 / 页码跳转 / 下载，桌面右侧与手机抽屉提供页导航；走既有 `/api/file` 的 206 Range 与 Cookie 鉴权。**文字层与搜索**：叠加 pdf.js text layer 支持文字选择/复制；工具栏搜索框全文匹配（大小写不敏感）、高亮全部匹配并区分当前项，Enter / Shift+Enter 或上下按钮循环跳转，跨页虚拟化下自动定位并保持缩放后高亮。
-- **PWA（Phase 2，仅应用壳）**：`manifest.webmanifest` + 图标 + Service Worker 预缓存应用壳（HTML / 入口 JS,CSS / manifest / 图标），静态资源运行时缓存，`/api/*` 永不缓存；离线打开显示壳与「当前离线，联网后可继续阅读」。
-- **网页端上传（Phase 2）**：书架「上传」按钮打开上传弹层：电脑可选整个文件夹（保留目录层级）或文件，手机可多选文件；并发 3、失败重试 2 次、逐文件进度与重试，单文件上限 90MB（服务端 95MB），上传完成自动刷新书架。
-- **格式兜底**：`.txt` / `.json` / `.yaml` / 代码等只读查看；`.pdf` 由 PDF 阅读器打开，其他二进制格式展示下载卡片。
+- **私有 R2 文件代理**：严格路径校验，完整 `HTTP 206 Range` 支持，`ETag` 透传、扩展名兜底 `Content-Type`、`.svg` 附加 `Content-Security-Policy: sandbox`；客户端支持 UTF-8 / UTF-16 BOM / GB18030 / GBK 文本编码自动回退解码。
+- **高保真 Markdown 阅读**：标准 GFM 相对路径（`./`、`../`，兼容空白/中文/百分号文件名）、中文标点相邻强调/删除线优化、YAML Frontmatter、KaTeX 公式、按需加载的 Mermaid 流程图（失败降级显示源码）、highlight.js 代码高亮、代码复制、相对图片与原始 HTML `<img>` 重写（外链图片统一 `referrerpolicy="no-referrer"`）、相对 `.md` 互链 SPA 跳转与外链加固、DOMPurify 清洗、TOC 大纲与滚动跟随。
+- **书架首页**：登录后默认进入书架，顶层文件夹与根目录 `.md` 各算一本书；点书卡直接进入或续读，面包屑可回到书架；空桶时给出上传引导。
+- **安静克制的双端阅读体验**：暖纸 / 墨夜双主题、三档字号、桌面三栏（目录 + 正文 + 大纲）与移动端自由拖拽贴边径向悬浮菜单、`?file=` URL 同步与浏览器前进/后退。
+- **跨端阅读进度（Phase 2）**：D1 表 `reading_progress` 以「块级锚点 + 块内比例」记录阅读位置（Markdown / 纯文本 / PDF），最后写入为准；打开文档自动恢复并支持「回到顶部」。
+- **PDF 在线阅读（Phase 2）**：pdf.js（`pdfjs-dist`）自托管 worker / cmaps / 字体 / wasm，连续滚动 + 视口虚拟化、适宽/缩放/页导航/文字层选择复制与全文高亮搜索。
+- **PWA（应用壳）与网页端上传（Phase 2）**：Service Worker 预缓存应用壳，`/api/*` 永不缓存；支持 Android PWA `share_target`；网页端支持桌面目录/多文件与手机多选上传（单文件上限 90MB）。
+- **摘录批注与 AI 伴读问答**：支持 Markdown / 纯文本 / PDF 划词收藏高亮、图片/Mermaid/PDF 单页摘录与笔记编辑、全局摘录视图与导出；集成 OpenAI 兼容流式 AI 伴读问答（文字、图片、图表、PDF 页图、全文与自由提问）并记录问答历史（D1 `annotations` / `qa_history`）。
+- **Markdown 中英对照翻译**：支持 `原文 / 双语 / 仅译文` 三态切换（段落下紧跟译文），复用现有 AI 配置按当前视口优先分批英译中，自动跳过代码块、公式、Mermaid 与纯中文段，按内容哈希持久化缓存至 D1（`translations`）实现跨端秒开，支持单篇重译与单段重试，全程保护阅读进度与划词批注偏移。
+- **Phase 4 · 网页 / 微信公众号 / X 剪藏（稍后阅读）**：支持安卓 PWA 系统分享、Mac 无密钥跳转书签、剪贴板一键粘贴链接与手动补录；链接先入 D1（`clips`）后经 Cloudflare Queues + 定时扫描后台异步提取为 Markdown 写入 `剪藏/`。支持任意公网 HTTPS 博客（三态 `CLIP_ALLOWED_HOSTS` + DoH 双栈私网拦截）、微信公众号单篇（解锁 `#js_content`、清理跟踪参数、验证页识别）与 X（FxTwitter 主 + VxTwitter 备，覆盖单推/Note 长推/X Articles/引用/自回复串文 ≤10 条）。默认轻图片模式保留原图直链不占 R2，卡片支持按需手动「转存配图到 R2」并自动迁移图片摘录 `asset_key`。
 
-Phase 3（单目录加密分享）与 Phase 4（网页/X 剪藏）不在本期范围，模块边界已预留。
+**尚未开始的主线阶段**：Phase 3（单目录加密分享，`/s/:token`、提取码、有效期与只读隔离，模块边界已在 `src/shared/path.ts` 预留）。
 
 ## 技术栈
 
-- Cloudflare Workers + Static Assets + `@cloudflare/vite-plugin`（固定 1.x 稳定线以配合 `wrangler.jsonc`）+ Hono
+- Cloudflare Workers + Static Assets + `@cloudflare/vite-plugin`（1.x 稳定线配合 `wrangler.jsonc`）+ Hono + Cloudflare D1 + R2 + Queues + Cron Triggers
 - React 19 + TypeScript + Vite 7 + Tailwind CSS v4
-- markdown-it + markdown-it-anchor + markdown-it-task-lists + highlight.js（常用语言子集）+ KaTeX + Mermaid（动态 `import()` 拆分 chunk）+ DOMPurify
-- `pdfjs-dist`（PDF 阅读器懒加载 chunk，资源自托管）+ Cloudflare D1（阅读进度）
+- markdown-it + markdown-it-anchor + markdown-it-task-lists + highlight.js + KaTeX + Mermaid（动态 `import()` 拆分 chunk）+ DOMPurify
+- `pdfjs-dist`（自托管懒加载）+ OpenAI SDK（伴读问答 & 中英对照翻译）+ `defuddle` & `linkedom`（网页剪藏正文提取）
 - Vitest + jsdom
 
 ## 快速开始（本地）
@@ -70,9 +70,10 @@ npm run verify:local # 真实本地 Workers + 模拟 R2 端到端流程（需先
 前置：已安装并登录 `wrangler`（`npx wrangler login`），账号已开通 R2（需绑定支持外币扣款的卡片；不超额不扣费），并准备一个自定义域名（R2 需绑卡激活，国内访问建议绑定自定义域名而非 `*.workers.dev`）。
 
 ```bash
-# 1. 创建私有 R2 桶与 D1 数据库（只需一次）
+# 1. 创建私有 R2 桶、D1 数据库与剪藏队列（只需一次）
 npx wrangler r2 bucket create any-reader-files
 npx wrangler d1 create any-reader-db   # 把输出的 database_id 填入 wrangler.jsonc 的 d1_databases
+npx wrangler queues create any-reader-clips
 npx wrangler d1 migrations apply any-reader-db --remote   # 或 npm run db:migrate:remote
 
 # 2. 写入运行时 Secret（不要写进仓库）
@@ -80,6 +81,8 @@ npx wrangler secret put AUTH_USERNAME
 npx wrangler secret put AUTH_PASSWORD
 # 可选：独立的会话签名密钥；不设置时由 AUTH_USERNAME + AUTH_PASSWORD 派生
 npx wrangler secret put SESSION_SECRET
+# 可选：启用 AI 伴读问答与 Markdown 中英对照翻译（配合 wrangler.jsonc 中的 AI_BASE_URL / AI_MODEL）
+npx wrangler secret put AI_API_KEY
 
 # 3. 构建并部署（构建产物在工作区根目录 dist/，由 @cloudflare/vite-plugin 生成）
 npm run deploy
@@ -101,9 +104,9 @@ npm run deploy
 # 把整个目录原样上传到桶根
 npm run upload:r2 -- ~/notes
 
-# 只传根目录的 .md 与 images/ 下的配图，放到桶内前缀「Agent设计模式之美/」下
-npm run upload:r2 -- '/Users/xppcnn/Desktop/课件/JK_101162601-Agent设计模式之美【已完结】' \
-  --prefix 'Agent设计模式之美' --include '*.md' --include 'images/**'
+# 只传根目录的 .md 与 images/ 下的配图，放到桶内前缀「课程笔记/」下
+npm run upload:r2 -- ~/notes/课程笔记 \
+  --prefix '课程笔记' --include '*.md' --include 'images/**'
 
 # 先看会上传哪些对象，不实际写入
 npm run upload:r2 -- ~/notes --prefix notes --dry-run
@@ -205,20 +208,22 @@ any-reader/
 | `/api/progress` | PUT | Owner | `{ path, kind, anchor, index, fraction, total, device? }` → `{ ok, updatedAt }`；`updated_at` 由服务端写入，同路径覆盖（LWW）；非法 `400` |
 | `/api/progress` | DELETE | Owner | `?path=<key>` 删除进度（书架「回到顶部」清零） |
 | `/api/upload` | PUT | Owner | `?path=<key>`，请求体直接流式写入 R2（按扩展名设置 `Content-Type`），超 95MB 返回 `413`，同名覆盖 |
-
-## 验收对照
-
-1. 自动化测试：`npm test` 覆盖登录/错误拒绝/登出清 Cookie、HMAC 验签与过期/篡改/异密钥拒绝、路径穿越与兄弟目录守卫、自然排序、Range 解析、Frontmatter、KaTeX、Mermaid 占位、相对图片/HTML 图片/`.md` 互链重写与 XSS 清洗、书架书卡映射/首篇解析/面包屑（`test/bookshelf.test.ts`）。
-2. 类型检查与构建：`npm run verify`（`tsc --noEmit` + Vitest + `vite build`），构建产物中 Mermaid 为独立异步 chunk。
-3. 本地端到端：`npm run seed:local && npm run verify:local`，真实 Workers 运行时 + 模拟 R2 验证登录、目录树、文件读取、206 Range、SVG CSP 与登出后 `401`。
-4. 部署与同步手册：见上方「部署到 Cloudflare」、「上传本地目录到 R2（内置脚本）」与「同步本地大目录到 R2（rclone）」。
-5. 上传脚本：`npm test` 中 `test/upload-r2.test.ts` 覆盖 glob、前缀规范化、参数解析、文件筛选与 Key 映射；已用 `--local --verify` 实测上传回读与 sha256 校验。
-6. Phase 2 自动化测试（共 18 个测试文件 / 137 条）：进度 API（鉴权 / 校验 / LWW / 列表 / 删除，FakeD1）、上传 API（鉴权 / 路径 / 覆盖 / 413 / HEAD）、进度锚点纯函数与书架聚合（`test/progress-client.test.ts`）、PDF 布局与虚拟化计算（`test/pdf-layout.test.ts`）、上传队列计划（`test/uploader.test.ts`）。
-7. PDF 文字层与搜索：`test/pdf-search.test.ts` 覆盖匹配算法、循环索引与跨 span 高亮/清理；浏览器实测 4 页 PDF text layer 可选中文/英文文本（Selection 取到「Any Reader PDF - Page 4 of 4」）、搜索「Page」得 1 / 4、下一匹配跨页跳转并更新页码与高亮、缩放后高亮保留、无匹配显示、关闭清除高亮、402×874 手机搜索栏不溢出。
-8. Phase 2 浏览器实测：Markdown 滚动保存→刷新恢复→「回到顶部」清零；打开另一篇后回书架点击文件夹书卡续读最近阅读篇；书架显示「已读 2 / 51 篇 · 刚刚」；4 页 PDF 渲染/进度恢复/页导航跳转/手机适宽；上传单文件后书架即时出现并可读；PWA 断网重载应用壳且离线登录提示「当前离线，联网后可继续阅读」，Cache Storage 内无 `/api/` 条目。
+| `/api/annotations` | GET/POST | Owner | 按文档或关键词查询 / 新建文字、图片、Mermaid 与 PDF 摘录 |
+| `/api/annotations/:id` | PATCH/DELETE | Owner | 更新笔记/问答或删除摘录 |
+| `/api/qa` | GET/POST/DELETE | Owner | 读取、保存与删除文档 AI 问答历史 |
+| `/api/ai/ask` | POST | Owner | 流式 SSE 代理 OpenAI 兼容推理接口（支持文字/图片/Mermaid/PDF 页图/全文/自由提问） |
+| `/api/translations` | GET/DELETE | Owner | 读取或清空单篇 Markdown 在 D1 中的英译中缓存（`DELETE` 严校验同源 `Origin`） |
+| `/api/translations/batch` | POST | Owner | 严校验同源 `Origin`；按批（≤10 段）查缓存并调 AI 翻译，校验占位符后写入 D1 |
+| `/api/clips` | GET/POST | Owner | 查询稍后阅读列表 / 保存新链接到 D1 并投递队列（`POST` 严校验同源 `Origin`） |
+| `/api/clips/:id/retry` | POST | Owner | 严校验同源 `Origin`；重新抓取失败链接或补齐未转存配图 |
+| `/api/clips/:id/archive-images` | POST | Owner | 严校验同源 `Origin`；按需将该篇外链配图分批转存到 R2 并同步迁移图片摘录 `asset_key` |
+| `/api/clips/:id/content` | PUT | Owner | 严校验同源 `Origin`；手动补录 Markdown/纯文本正文 |
+| `/api/clips/:id/archive` | PATCH | Owner | 严校验同源 `Origin`；归档或恢复稍后阅读记录 |
 
 ## 已知边界与后续阶段
 
-- Phase 1/2 不提供在线编辑、多用户注册/权限、URL 分享、EPUB/DOCX 渲染与全局文件名搜索；Phase 2 不缓存离线文档，PDF 不做批注/OCR（支持自带文本层选择复制与文内搜索），网页上传不提供断点续传与删除。
-- 渲染后的图片来自同源 `/api/file`，自动携带 `HttpOnly` Cookie；外部图片直接加载，可能受目标站点防盗链影响。
+- 尚未开始的主线阶段：Phase 3（单目录加密分享 `/s/:token`、提取码、有效期与只读隔离）。
+- 暂未覆盖的延展项：在线编辑、多用户注册/权限、EPUB/DOCX 渲染、全局文件名/正文搜索、R2 服务端删除/重命名、离线文档缓存（PWA 目前仅缓存应用壳）、PDF 划词翻译与 OCR、中→英双向翻译、桌面端左右双栏对照、Chrome 扩展采集器与 AI 用量限流 UI。
+- 剪藏外链图片默认直连加载并附带 `referrerpolicy="no-referrer"`，如遇极少数严防盗链站点可点击卡片上的「转存配图到 R2」按需归档；需登录/付费墙/强验证码页面需手动补录正文。
+- `CLIP_ALLOWED_HOSTS` 支持三态：`*` 开启公网 HTTPS + DoH 双栈私网拦截，空值全部拒绝（紧急总开关），逗号分隔域名走精确白名单。
 - 登录与 API 在 Workers 免费版额度内运行；R2 免费额度为 10GB 存储、零下行流量费（需绑卡激活）。

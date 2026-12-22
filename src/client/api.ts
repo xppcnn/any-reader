@@ -1,4 +1,5 @@
 import type { ApiError, LoginResponse, MeResponse, TreeResponse } from '../shared/types';
+import { decodeTextBytes } from '../shared/text-encoding';
 
 export class ApiRequestError extends Error {
   status: number;
@@ -63,7 +64,7 @@ export async function fetchTree(prefix: string): Promise<TreeResponse> {
 export async function fetchFileText(path: string): Promise<string> {
   const res = await request(`/api/file?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
   if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
-  return res.text();
+  return decodeTextBytes(new Uint8Array(await res.arrayBuffer()));
 }
 
 import type {
