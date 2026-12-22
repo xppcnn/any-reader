@@ -24,7 +24,7 @@
   "vars": {
     "AI_BASE_URL": "https://opencode.ai/inference/openai/v1/chat/completions",
     "AI_MODEL": "deepseek-v4.1-flash",
-    "CLIP_ALLOWED_HOSTS": "claude.dev"
+    "CLIP_ALLOWED_HOSTS": "*"
   },
   "queues": {
     "producers": [{ "binding": "CLIPS_QUEUE", "queue": "any-reader-clips" }],

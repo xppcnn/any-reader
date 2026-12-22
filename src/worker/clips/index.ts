@@ -1,7 +1,8 @@
 import type { Hono } from 'hono';
 import { requireOwner } from '../auth';
 import { applyImageDefinitions, imageWarning, normalizeClipUrl } from '../../shared/clips';
-import { createClip, getClip, listClips, retryClip, saveClipMarkdown } from './store';
+import { isPermanentClipError } from './policy';
+import { createClip, getClip, listClips, migrateImageAssetKeys, queueArchiveClipImages, retryClip, saveClipMarkdown } from './store';
 
 const UUID = /^[a-z0-9-]{8,64}$/;
 
@@ -43,6 +44,18 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     }
     const { version: _version, ...record } = clip;
     return c.json({ clip: record });
+  });
+
+  app.post('/api/clips/:id/archive-images', requireOwner, async (c) => {
+    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+    if (!UUID.test(c.req.param('id'))) return c.json({ error: '非法收藏 ID' }, 400);
+    const queued = await queueArchiveClipImages(c.env.DB, c.req.param('id'), Date.now());
+    if ('error' in queued) return c.json({ error: queued.error }, queued.status);
+    if (queued.enqueued && c.env.CLIPS_QUEUE) {
+      try { await c.env.CLIPS_QUEUE.send({ clipId: queued.clip.id, version: queued.version, attempt: 0 }); }
+      catch { /* scanner retries */ }
+    }
+    return c.json({ clip: queued.clip });
   });
 
   app.put('/api/clips/:id/content', requireOwner, async (c) => {
@@ -88,30 +101,43 @@ export async function processClip(env: Env, job: ClipJob): Promise<void> {
     const { saveClipImages } = await import('./images');
     const allowlist = env.CLIP_ALLOWED_HOSTS ?? '';
     if (claimed.file_path) {
-      // Image-only retry: update the tail definitions, never the article body.
+      // Explicit image-only archive/retry: update tail definitions and migrate newly saved image annotation keys, never touch body.
       const object = await env.BUCKET.get(claimed.file_path);
       if (!object) throw new Error('已保存的正文文件不存在');
+      const prevSavedRefs = new Set(clip.images.filter((img) => img.status === 'saved').map((img) => img.ref));
       const images = await saveClipImages(env, clip.id, clip.images, allowlist);
+      const newlySaved = images.filter((img) => img.status === 'saved' && !prevSavedRefs.has(img.ref));
       const warning = imageWarning(images);
       const warnings = [...clip.warnings.filter((item) => !item.includes('张配图')), ...(warning ? [warning] : [])];
+      const currentVersion = await env.DB.prepare('SELECT version FROM clips WHERE id = ?').bind(clip.id).first<{ version: number }>();
+      if (!currentVersion || currentVersion.version !== job.version) return;
       const updated = applyImageDefinitions(await object.text(), images);
       await env.BUCKET.put(claimed.file_path, updated, { httpMetadata: { contentType: 'text/markdown; charset=utf-8' } });
-      await env.DB.prepare("UPDATE clips SET status = ?, warnings = ?, images = ?, error = '', lease_until = 0, updated_at = ? WHERE id = ?")
-        .bind(warnings.length ? 'partial' : 'ready', JSON.stringify(warnings), JSON.stringify(images), Date.now(), clip.id).run();
+      await migrateImageAssetKeys(env.DB, claimed.file_path, newlySaved);
+      await env.DB.prepare("UPDATE clips SET status = ?, warnings = ?, images = ?, error = '', lease_until = 0, updated_at = ? WHERE id = ? AND version = ?")
+        .bind(warnings.length ? 'partial' : 'ready', JSON.stringify(warnings), JSON.stringify(images), Date.now(), clip.id, job.version).run();
       return;
     }
     const { fetchArticle } = await import('./extract');
     const article = await fetchArticle(clip.sourceUrl, allowlist, clip.id);
-    const images = await saveClipImages(env, clip.id, article.images, allowlist);
-    const warning = imageWarning(images);
-    const warnings = [...article.warnings, ...(warning ? [warning] : [])];
-    await saveClipMarkdown(env, clip, article.title, applyImageDefinitions(article.markdown, images), warnings, warnings.length ? 'partial' : 'ready', Date.now(), images);
+    // Lightweight image default: keep external HTTPS image URLs linked directly with 0 automatic R2 downloads.
+    await saveClipMarkdown(
+      env,
+      clip,
+      article.title,
+      applyImageDefinitions(article.markdown, article.images),
+      article.warnings,
+      article.warnings.length ? 'partial' : 'ready',
+      Date.now(),
+      article.images,
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message.slice(0, 300) : '正文提取失败';
-    const final = claimed.attempts >= 3;
+    const permanent = isPermanentClipError(error);
+    const final = permanent || claimed.attempts >= 3;
     await env.DB.prepare("UPDATE clips SET status = ?, error = ?, lease_until = 0, updated_at = ? WHERE id = ? AND version = ?")
       .bind(final ? 'failed' : 'queued', message, Date.now(), job.clipId, job.version).run();
-    throw error;
+    if (!permanent) throw error;
   }
 }
 

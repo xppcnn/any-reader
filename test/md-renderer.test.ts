@@ -25,6 +25,45 @@ describe('renderMarkdown math', () => {
   });
 });
 
+describe('renderMarkdown CJK emphasis', () => {
+  it('renders emphasis next to CJK punctuation without spaces', () => {
+    const single = renderMarkdown('图标*（尤其是实心图标）*通常相当“重”。', { docPath: 'docs/cjk.md' });
+    expect(single.html).toContain('<em>（尤其是实心图标）</em>');
+    expect(single.html).not.toContain('*');
+    const strong = renderMarkdown('图标**（尤其是实心图标）**通常相当“重”。', { docPath: 'docs/cjk.md' });
+    expect(strong.html).toContain('<strong>（尤其是实心图标）</strong>');
+    expect(strong.html).not.toContain('*');
+  });
+
+  it('renders strikethrough next to CJK punctuation without spaces', () => {
+    const result = renderMarkdown('图标~~（尤其是实心图标）~~通常', { docPath: 'docs/cjk.md' });
+    expect(result.html).toContain('<s>（尤其是实心图标）</s>');
+    expect(result.html).not.toContain('~~');
+  });
+
+  it('renders emphasis around CJK punctuation followed by Latin text', () => {
+    const result = renderMarkdown('图标*（重点）*abc', { docPath: 'docs/cjk.md' });
+    expect(result.html).toContain('<em>（重点）</em>');
+  });
+
+  it('recognizes iteration marks and bopomofo as CJK characters', () => {
+    const iteration = renderMarkdown('々*（重点）*々', { docPath: 'docs/cjk.md' });
+    expect(iteration.html).toContain('<em>（重点）</em>');
+    const bopomofo = renderMarkdown('ㄅ*（重点）*ㄅ', { docPath: 'docs/cjk.md' });
+    expect(bopomofo.html).toContain('<em>（重点）</em>');
+  });
+
+  it('handles nested emphasis around CJK punctuation', () => {
+    const result = renderMarkdown('中文**粗*（斜）*粗**中文', { docPath: 'docs/cjk.md' });
+    expect(result.html).toContain('<strong>粗<em>（斜）</em>粗</strong>');
+  });
+
+  it('keeps non-flanking asterisks literal', () => {
+    const result = renderMarkdown('2 * 3 = 6', { docPath: 'docs/math.md' });
+    expect(result.html).toContain('2 * 3 = 6');
+  });
+});
+
 describe('renderMarkdown code and mermaid', () => {
   it('turns mermaid fences into escaped placeholders and flags hasMermaid', () => {
     const result = renderMarkdown('```mermaid\nflowchart LR\n  A --> B & "<script>"\n```\n', {

@@ -4,19 +4,21 @@ import {
   BookOpen,
   Check,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   ExternalLink,
   FilePenLine,
+  ImageDown,
   LoaderCircle,
   RefreshCw,
   Scissors,
   X,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { normalizeClipUrl } from '../../shared/clips';
+import { detectClipSourceKind, extractFirstUrlFromText, normalizeClipUrl } from '../../shared/clips';
 import type { ClipRecord } from '../../shared/clips';
 import { ApiRequestError } from '../api';
-import { archiveClip, createClip, fetchClips, retryClip, saveClipContent } from '../clipApi';
+import { archiveClip, archiveClipImages, createClip, fetchClips, retryClip, saveClipContent } from '../clipApi';
 
 const LABELS: Record<ClipRecord['status'], string> = {
   queued: '等待处理',
@@ -136,6 +138,25 @@ export function ClipPanel({
     }
   };
 
+  const pasteFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        setFeedback({ text: '当前浏览器不支持一键读取剪贴板，请在输入框内手动粘贴', tone: 'error' });
+        return;
+      }
+      const text = await navigator.clipboard.readText();
+      const found = extractFirstUrlFromText(text);
+      if (!found) {
+        setFeedback({ text: '剪贴板里没有检测到有效网页链接', tone: 'error' });
+        return;
+      }
+      setUrl(found);
+      setFeedback({ text: `已填入 ${safeHostname(found)}，点「确认收藏」即可保存`, tone: 'info' });
+    } catch {
+      setFeedback({ text: '未能读取剪贴板，请允许权限或在输入框内手动粘贴', tone: 'error' });
+    }
+  };
+
   const handleSaveManual = async (clipId: string) => {
     if (!manual.trim() || savingManual) return;
     setSavingManual(true);
@@ -181,9 +202,19 @@ export function ClipPanel({
         <div className="clip-body">
           <section className="clip-composer" aria-label="收藏新网页">
             <form className="clip-form" onSubmit={(event) => void submit(event)}>
-              <label className="clip-field-label" htmlFor="clip-url-input">
-                网页链接
-              </label>
+              <div className="clip-field-head">
+                <label className="clip-field-label" htmlFor="clip-url-input">
+                  网页链接
+                </label>
+                <button
+                  type="button"
+                  className="clip-paste-btn"
+                  onClick={() => void pasteFromClipboard()}
+                >
+                  <ClipboardPaste size={13} aria-hidden="true" />
+                  粘贴剪贴板
+                </button>
+              </div>
               <div className="clip-input-wrap">
                 <input
                   id="clip-url-input"
@@ -234,7 +265,7 @@ export function ClipPanel({
                       目标站点 <strong className="clip-host-name">{safeHostname(normalizedInput)}</strong>
                     </>
                   ) : (
-                    '支持公开网页文章，自动归档保存'
+                    '支持公开博客、微信公众号与 X 推文/长文'
                   )}
                 </span>
                 <button type="submit" className="btn-primary clip-submit-btn" disabled={busy}>
@@ -311,16 +342,29 @@ export function ClipPanel({
             ) : (
               <div className="clip-list">
                 {visible.map((clip) => {
+                  const hasFailedOrPendingImg = clip.images.some(
+                    (image) => image.status === 'failed' || image.status === 'pending',
+                  );
+                  const linkedImgCount = clip.images.filter((image) => image.status === 'linked').length;
                   const canRetry =
                     clip.status === 'failed' ||
                     Boolean(clip.error) ||
-                    (clip.status === 'partial' && clip.images.some((image) => image.status !== 'saved'));
+                    (Boolean(clip.filePath) && hasFailedOrPendingImg && clip.status !== 'queued' && clip.status !== 'processing');
+                  const canArchiveImages =
+                    Boolean(clip.filePath) &&
+                    !hasFailedOrPendingImg &&
+                    linkedImgCount > 0 &&
+                    clip.status !== 'queued' &&
+                    clip.status !== 'processing';
+                  const sourceKind = detectClipSourceKind(clip.sourceUrl);
+                  const sourceTag = sourceKind === 'x' ? 'X' : sourceKind === 'wechat' ? '公众号' : null;
                   const isManualOpen = manualFor === clip.id;
 
                   return (
                     <article key={clip.id} className="clip-card">
                       <div className="clip-card-meta">
                         <div className="clip-card-source">
+                          {sourceTag ? <span className="clip-source-tag">{sourceTag}</span> : null}
                           <a
                             className="clip-domain"
                             href={clip.sourceUrl}
@@ -394,6 +438,29 @@ export function ClipPanel({
                           >
                             <RefreshCw size={14} aria-hidden="true" />
                             {clip.filePath ? '补齐配图' : '重试自动抓取'}
+                          </button>
+                        ) : null}
+
+                        {canArchiveImages ? (
+                          <button
+                            type="button"
+                            className="btn-ghost clip-btn"
+                            onClick={() =>
+                              void archiveClipImages(clip.id)
+                                .then((updated) => {
+                                  setClips((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+                                  setFeedback({ text: `已提交转存 ${linkedImgCount} 张配图到 R2`, tone: 'info' });
+                                })
+                                .catch((err: unknown) =>
+                                  setFeedback({
+                                    text: err instanceof Error ? err.message : '转存配图提交失败',
+                                    tone: 'error',
+                                  }),
+                                )
+                            }
+                          >
+                            <ImageDown size={14} aria-hidden="true" />
+                            转存配图到 R2 ({linkedImgCount})
                           </button>
                         ) : null}
 

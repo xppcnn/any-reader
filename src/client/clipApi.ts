@@ -20,6 +20,9 @@ export async function createClip(url: string): Promise<{ clip: ClipRecord; creat
 export async function retryClip(id: string): Promise<ClipRecord> {
   return ((await (await clipRequest(`/api/clips/${id}/retry`, { method: 'POST' })).json()) as { clip: ClipRecord }).clip;
 }
+export async function archiveClipImages(id: string): Promise<ClipRecord> {
+  return ((await (await clipRequest(`/api/clips/${id}/archive-images`, { method: 'POST' })).json()) as { clip: ClipRecord }).clip;
+}
 export async function saveClipContent(id: string, markdown: string): Promise<ClipRecord> {
   return ((await (await clipRequest(`/api/clips/${id}/content`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markdown }) })).json()) as { clip: ClipRecord }).clip;
 }

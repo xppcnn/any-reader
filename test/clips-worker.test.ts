@@ -22,7 +22,10 @@ class SqliteStatement {
 class SqliteD1 {
   private readonly db = new DatabaseSync(':memory:');
   failNextTitleUpdate = false;
-  constructor() { this.db.exec(readFileSync(new URL('../migrations/0003_clips.sql', import.meta.url), 'utf8')); }
+  constructor() {
+    this.db.exec(readFileSync(new URL('../migrations/0002_annotations.sql', import.meta.url), 'utf8'));
+    this.db.exec(readFileSync(new URL('../migrations/0003_clips.sql', import.meta.url), 'utf8'));
+  }
   prepare(sql: string): SqliteStatement { return new SqliteStatement(this, this.db.prepare(sql), sql); }
 }
 const ORIGIN = { Origin: 'http://localhost' };
@@ -105,29 +108,32 @@ describe('clips API persistence', () => {
 });
 
 describe('clip worker faults', () => {
-  it('retries disallowed extraction three times without fetching, retaining the link', async () => {
+  it('fails fast on permanent errors (disallowed host) on attempt 1 without fetching or retrying', async () => {
     const { env, db } = setup({ allowed: '' });
     const cookie = await loginCookie(env);
     const id = await create(env, cookie);
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      await expect(processClip(env, { clipId: id, version: 1 })).rejects.toThrow('允许列表');
-    }
+    await processClip(env, { clipId: id, version: 1 });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(db.prepare('SELECT status, attempts, file_path FROM clips WHERE id = ?').get(id)).toMatchObject({ status: 'failed', attempts: 3, file_path: '' });
+    expect(db.prepare('SELECT status, attempts, file_path, error FROM clips WHERE id = ?').get(id)).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+      file_path: '',
+      error: expect.stringContaining('允许列表'),
+    });
   });
 
-  it('does not steal an active lease, but reclaims an expired processing job', async () => {
-    const { env, db } = setup({ allowed: '' });
+  it('does not steal an active lease, but reclaims an expired processing job on transient errors', async () => {
+    const { env, db } = setup({ allowed: 'article.example' });
     const cookie = await loginCookie(env);
-    const id = await create(env, cookie);
-    vi.stubGlobal('fetch', vi.fn());
+    const id = await create(env, cookie, 'https://article.example/transient');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('down', { status: 503 })));
     db.prepare("UPDATE clips SET status = 'processing', lease_until = ? WHERE id = ?").bind(Date.now() + 60_000, id).run();
     await processClip(env, { clipId: id, version: 1 });
     expect(db.prepare('SELECT attempts, status FROM clips WHERE id = ?').get(id)).toMatchObject({ attempts: 0, status: 'processing' });
     db.prepare("UPDATE clips SET lease_until = 1 WHERE id = ?").bind(id).run();
-    await expect(processClip(env, { clipId: id, version: 1 })).rejects.toThrow('允许列表');
+    await expect(processClip(env, { clipId: id, version: 1 })).rejects.toThrow('503');
     expect(db.prepare('SELECT attempts, status FROM clips WHERE id = ?').get(id)).toMatchObject({ attempts: 1, status: 'queued' });
   });
 
@@ -143,34 +149,89 @@ describe('clip worker faults', () => {
     expect(db.prepare('SELECT status, file_path FROM clips WHERE id = ?').get(id)).toMatchObject({ status: 'ready' });
   });
 
-  it('image-only retry downloads missing pictures without rewriting the article body', async () => {
-    const { env, db, bucket, sent } = setup({ allowed: 'article.example' });
+  it('keeps external images linked by default (0 image downloads), archives on demand via POST /api/clips/:id/archive-images, and migrates image annotation asset_key', async () => {
+    const { env, db, bucket, sent } = setup({ allowed: 'article.example,cdn.example' });
     const cookie = await loginCookie(env);
     const id = await create(env, cookie, 'https://article.example/post');
     let articleFetches = 0;
+    let imageFetches = 0;
     vi.stubGlobal('fetch', async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.startsWith('https://article.example/')) { articleFetches += 1; return new Response(articleHtml, { headers: { 'content-type': 'text/html' } }); }
-      return new Response(png, { headers: { 'content-type': 'image/png' } });
+      if (url.startsWith('https://article.example/')) {
+        articleFetches += 1;
+        return new Response(articleHtml, { headers: { 'content-type': 'text/html' } });
+      }
+      imageFetches += 1;
+      // Verify octet-stream with valid PNG magic bytes is accepted!
+      return new Response(png, { headers: { 'content-type': 'application/octet-stream' } });
     });
+
+    // 1. Default extraction: ready immediately, image stays 'linked', 0 image fetches!
     await processClip(env, { clipId: id, version: 1 });
     let row = db.prepare('SELECT status, file_path, images FROM clips WHERE id = ?').get(id) as { status: string; file_path: string; images: string };
-    expect(row.status).toBe('partial');
-    expect(JSON.parse(row.images)[0].status).toBe('failed');
-    const before = await bucket.get(row.file_path);
-    const beforeText = await before!.text();
-    const bodyBefore = beforeText.split(/\n[[]clip-img-/)[0];
-    env.CLIP_ALLOWED_HOSTS = 'article.example,cdn.example';
-    const retry = await requestWithCookie(env, cookie, `/api/clips/${id}/retry`, { method: 'POST', headers: ORIGIN });
-    expect(retry.status).toBe(200);
+    expect(row.status).toBe('ready');
+    expect(articleFetches).toBe(1);
+    expect(imageFetches).toBe(0);
+    expect(JSON.parse(row.images)[0]).toMatchObject({ source: 'https://cdn.example/a.png', status: 'linked' });
+
+    const beforeText = await (await bucket.get(row.file_path))!.text();
+    const bodyBefore = beforeText.split(/\n\[clip-img-/)[0];
+    expect(beforeText).toContain('[clip-img-1]: <https://cdn.example/a.png>');
+
+    // Create a pre-archive image annotation & QA entry referencing the external URL
+    db.prepare(
+      'INSERT INTO annotations (id, doc_path, doc_kind, target_type, asset_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).bind('ann-img-1', row.file_path, 'markdown', 'image', 'https://cdn.example/a.png', 1, 1).run();
+    db.prepare(
+      'INSERT INTO qa_history (id, doc_path, target_type, asset_key, question, answer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).bind('qa-img-1', row.file_path, 'image', 'https://cdn.example/a.png', 'q', 'a', 1).run();
+
+    // 2. archive-images enforces auth + strict same-origin
+    expect((await requestWithCookie(env, '', `/api/clips/${id}/archive-images`, { method: 'POST', headers: ORIGIN })).status).toBe(401);
+    expect((await requestWithCookie(env, cookie, `/api/clips/${id}/archive-images`, { method: 'POST' })).status).toBe(403);
+
+    // 3. Trigger manual R2 image archive
+    const arch = await requestWithCookie(env, cookie, `/api/clips/${id}/archive-images`, { method: 'POST', headers: ORIGIN });
+    expect(arch.status).toBe(200);
     expect(sent.at(-1)).toMatchObject({ clipId: id, version: 2 });
     await processClip(env, sent.at(-1)!);
+
     row = db.prepare('SELECT status, file_path, images FROM clips WHERE id = ?').get(id) as typeof row;
+    const savedImg = JSON.parse(row.images)[0] as { status: string; key: string };
     expect(row.status).toBe('ready');
-    expect(JSON.parse(row.images)[0]).toMatchObject({ status: 'saved', key: expect.stringContaining('.assets/') });
+    expect(savedImg).toMatchObject({ status: 'saved', key: expect.stringContaining('.assets/') });
     expect(articleFetches).toBe(1);
-    const after = await (await bucket.get(row.file_path))!.text();
-    expect(after.split(/\n[[]clip-img-/)[0]).toBe(bodyBefore);
-    expect(after).toContain(']: <.assets/');
+    expect(imageFetches).toBe(1);
+
+    const afterText = await (await bucket.get(row.file_path))!.text();
+    expect(afterText.split(/\n\[clip-img-/)[0]).toBe(bodyBefore);
+    expect(afterText).toContain(']: <.assets/');
+
+    // Pre-archive image annotation & QA asset_key migrated to new R2 key
+    expect(db.prepare('SELECT asset_key FROM annotations WHERE id = ?').get('ann-img-1')).toEqual({ asset_key: savedImg.key });
+    expect(db.prepare('SELECT asset_key FROM qa_history WHERE id = ?').get('qa-img-1')).toEqual({ asset_key: savedImg.key });
+  });
+
+  it('guards archive-images against concurrent double-click and prevents stale version overwrite', async () => {
+    const { env, db, sent } = setup({ allowed: 'article.example,cdn.example' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://article.example/post');
+    vi.stubGlobal('fetch', async (input: string | URL | Request) =>
+      String(input).startsWith('https://article.example/')
+        ? new Response(articleHtml, { headers: { 'content-type': 'text/html' } })
+        : new Response(png, { headers: { 'content-type': 'image/png' } }),
+    );
+    await processClip(env, { clipId: id, version: 1 });
+
+    // First archive-images queues version 2
+    const first = await requestWithCookie(env, cookie, `/api/clips/${id}/archive-images`, { method: 'POST', headers: ORIGIN });
+    expect(first.status).toBe(200);
+    const countAfterFirst = sent.length;
+
+    // Second concurrent archive-images while already queued/processing is idempotent (no version bump, no extra job)
+    const second = await requestWithCookie(env, cookie, `/api/clips/${id}/archive-images`, { method: 'POST', headers: ORIGIN });
+    expect(second.status).toBe(200);
+    expect(sent.length).toBe(countAfterFirst);
+    expect(db.prepare('SELECT version FROM clips WHERE id = ?').get(id)).toEqual({ version: 2 });
   });
 });

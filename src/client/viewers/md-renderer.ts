@@ -51,6 +51,159 @@ md.use(anchor, {
 
 md.use(taskLists, { enabled: true, label: true, labelAfter: true });
 
+// CommonMark treats fullwidth punctuation like ASCII punctuation when deciding
+// whether an emphasis marker can open/close, so `图标*（重点）*通常` stays literal.
+// Relax that rule when the opposite side is a CJK character, or when the
+// adjacent punctuation itself is CJK/fullwidth punctuation.
+const CJK_CHAR_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
+
+function isCjkCodePoint(cp: number): boolean {
+  return CJK_CHAR_RE.test(String.fromCodePoint(cp));
+}
+
+function isPunctCodePoint(cp: number): boolean {
+  if (cp < 0x80) return /[!-/:-@[-`{-~]/.test(String.fromCharCode(cp));
+  return /[\p{P}\p{S}]/u.test(String.fromCodePoint(cp));
+}
+
+function isCjkPunctuationCodePoint(cp: number): boolean {
+  if (!isPunctCodePoint(cp)) return false;
+  return (
+    (cp >= 0x2010 && cp <= 0x2027) ||
+    (cp >= 0x3001 && cp <= 0x303f) ||
+    (cp >= 0xff01 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    cp === 0x00b7 ||
+    cp === 0x30fb ||
+    cp === 0x2030 ||
+    cp === 0x203b
+  );
+}
+
+function isWhitespaceCodePoint(cp: number): boolean {
+  if (cp >= 0x2000 && cp <= 0x200a) return true;
+  return (
+    cp === 0x09 ||
+    cp === 0x0a ||
+    cp === 0x0b ||
+    cp === 0x0c ||
+    cp === 0x0d ||
+    cp === 0x20 ||
+    cp === 0xa0 ||
+    cp === 0x1680 ||
+    cp === 0x202f ||
+    cp === 0x205f ||
+    cp === 0x3000
+  );
+}
+
+function codePointBefore(src: string, index: number): number {
+  if (index <= 0) return 0x20;
+  const low = src.charCodeAt(index - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+    const high = src.charCodeAt(index - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return 0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00);
+  }
+  return low;
+}
+
+function codePointAt(src: string, index: number, max: number): number {
+  if (index >= max) return 0x20;
+  const first = src.charCodeAt(index);
+  if (first >= 0xd800 && first <= 0xdbff && index + 1 < max) {
+    const low = src.charCodeAt(index + 1);
+    if (low >= 0xdc00 && low <= 0xdfff) return 0x10000 + ((first - 0xd800) << 10) + (low - 0xdc00);
+  }
+  return first;
+}
+
+function scanCjkDelims(
+  state: Parameters<Parameters<typeof md.inline.ruler.at>[1]>[0],
+  canSplitWord: boolean,
+): { canOpen: boolean; canClose: boolean; length: number } {
+  const scanned = state.scanDelims(state.pos, canSplitWord);
+  let canOpen = scanned.can_open;
+  let canClose = scanned.can_close;
+  const runEnd = state.pos + scanned.length;
+  const before = codePointBefore(state.src, state.pos);
+  const after = codePointAt(state.src, runEnd, state.posMax);
+  if (
+    !canOpen &&
+    !isWhitespaceCodePoint(after) &&
+    ((isCjkCodePoint(before) && isPunctCodePoint(after)) || isCjkPunctuationCodePoint(after))
+  ) {
+    canOpen = true;
+  }
+  if (
+    !canClose &&
+    !isWhitespaceCodePoint(before) &&
+    ((isCjkCodePoint(after) && isPunctCodePoint(before)) || isCjkPunctuationCodePoint(before))
+  ) {
+    canClose = true;
+  }
+  return { canOpen, canClose, length: scanned.length };
+}
+
+md.inline.ruler.at('emphasis', (state, silent) => {
+  const start = state.pos;
+  const marker = state.src.charCodeAt(start);
+  if (silent) return false;
+  if (marker !== 0x5f && marker !== 0x2a) return false;
+
+  const scanned = scanCjkDelims(state, marker === 0x2a);
+  for (let i = 0; i < scanned.length; i += 1) {
+    const token = state.push('text', '', 0);
+    token.content = String.fromCharCode(marker);
+    state.delimiters.push({
+      marker,
+      length: scanned.length,
+      token: state.tokens.length - 1,
+      end: -1,
+      open: scanned.canOpen,
+      close: scanned.canClose,
+    });
+  }
+
+  state.pos += scanned.length;
+  return true;
+});
+
+// Strikethrough uses the same flanking rules as emphasis, so `图标~~（重点）~~`
+// needs the same CJK relaxation.
+md.inline.ruler.at('strikethrough', (state, silent) => {
+  const marker = state.src.charCodeAt(state.pos);
+  if (silent) return false;
+  if (marker !== 0x7e) return false;
+
+  const scanned = scanCjkDelims(state, true);
+  let len = scanned.length;
+  const ch = String.fromCharCode(marker);
+  if (len < 2) return false;
+
+  if (len % 2) {
+    const lone = state.push('text', '', 0);
+    lone.content = ch;
+    len -= 1;
+  }
+
+  for (let i = 0; i < len; i += 2) {
+    const token = state.push('text', '', 0);
+    token.content = ch + ch;
+    state.delimiters.push({
+      marker,
+      length: 0,
+      token: state.tokens.length - 1,
+      end: -1,
+      open: scanned.canOpen,
+      close: scanned.canClose,
+    });
+  }
+
+  state.pos += scanned.length;
+  return true;
+});
+
 // Block math: $$ ... $$ on one line or spanning lines.
 md.block.ruler.before('fence', 'math_block', (state, startLine, endLine, silent) => {
   const start = state.bMarks[startLine]! + state.tShift[startLine]!;
@@ -196,13 +349,24 @@ function rewriteAndCollect(rawHtml: string, docPath: string): { html: string; to
   const doc = new DOMParser().parseFromString(`<!doctype html><html><body>${rawHtml}</body></html>`, 'text/html');
   const body = doc.body;
 
+  // Strip any untrusted author-supplied referrerpolicy before applying no-referrer only to external <img>.
+  for (const el of Array.from(body.querySelectorAll('[referrerpolicy]'))) {
+    el.removeAttribute('referrerpolicy');
+  }
+
   for (const img of Array.from(body.querySelectorAll('img'))) {
     img.setAttribute('loading', 'lazy');
     img.setAttribute('decoding', 'async');
-    const src = img.getAttribute('src');
+    const rawSrc = img.getAttribute('src');
+    const src = rawSrc?.trim() ?? '';
     if (!src) continue;
+    if (src !== rawSrc) img.setAttribute('src', src);
     if (src.startsWith('#') || isExternalUrl(src)) {
-      if (!src.startsWith('data:') && src.length <= 1024) img.setAttribute('data-r2-key', src);
+      const isData = /^data:/i.test(src);
+      if (isExternalUrl(src) && !isData) {
+        img.setAttribute('referrerpolicy', 'no-referrer');
+      }
+      if (!isData && src.length <= 1024) img.setAttribute('data-r2-key', src);
       continue;
     }
     const resolved = resolveRelativeKey(docPath, src);
@@ -265,7 +429,7 @@ function rewriteAndCollect(rawHtml: string, docPath: string): { html: string; to
 
 const SANITIZE_OPTIONS = {
   USE_PROFILES: { html: true, mathMl: true },
-  ADD_ATTR: ['target', 'loading', 'decoding'],
+  ADD_ATTR: ['target', 'loading', 'decoding', 'referrerpolicy'],
   ALLOW_DATA_ATTR: true,
 };
 

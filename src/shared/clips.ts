@@ -1,9 +1,10 @@
 export type ClipStatus = 'queued' | 'processing' | 'ready' | 'partial' | 'failed';
+export type ClipSourceKind = 'x' | 'wechat' | 'web';
 
 export interface ClipImage {
   source: string;
   ref: string;
-  status: 'pending' | 'saved' | 'failed';
+  status: 'linked' | 'pending' | 'saved' | 'failed';
   key: string;
   error: string;
 }
@@ -27,6 +28,29 @@ export interface ClipsResponse {
 }
 
 const TRACKING = /^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid|ref)$/i;
+const WECHAT_TRACKING = /^(chksm|mpshare|scene|srcid|sharer_shareinfo|sharer_shareinfo_first|poc_token|exportkey|pass_ticket|wx_header|from|isappinstalled)$/i;
+const X_HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
+const X_TRACKING = /^(s|t|ref_src|ref_url|mx)$/i;
+const MMBIZ_HTTP_RE = /^http:\/\/(mmbiz\.qpic\.cn|mmbiz\.qlogo\.cn)\//i;
+
+export function upgradeKnownHttpsImage(url: string): string {
+  return url.replace(MMBIZ_HTTP_RE, 'https://$1/');
+}
+
+export function isXHost(hostname: string): boolean {
+  return X_HOSTS.has(hostname.toLowerCase());
+}
+
+export function detectClipSourceKind(rawUrl: string): ClipSourceKind {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    if (isXHost(host)) return 'x';
+    if (host === 'mp.weixin.qq.com') return 'wechat';
+  } catch {
+    // ignore malformed URL
+  }
+  return 'web';
+}
 
 /** Accepts only public HTTP(S) article URLs, without credentials. */
 export function normalizeClipUrl(raw: string): string | null {
@@ -42,8 +66,23 @@ export function normalizeClipUrl(raw: string): string | null {
   url.hash = '';
   url.hostname = url.hostname.toLowerCase();
   url.port = url.port === '443' && url.protocol === 'https:' ? '' : url.port;
+
+  const isX = isXHost(url.hostname);
+  const isWechat = url.hostname === 'mp.weixin.qq.com';
+
+  if (isX) {
+    url.protocol = 'https:';
+    url.hostname = 'x.com';
+    url.port = '';
+  }
+
   const kept: Array<[string, string]> = [];
-  for (const [key, value] of url.searchParams) if (!TRACKING.test(key)) kept.push([key, value]);
+  for (const [key, value] of url.searchParams) {
+    if (TRACKING.test(key)) continue;
+    if (isWechat && WECHAT_TRACKING.test(key)) continue;
+    if (isX && X_TRACKING.test(key)) continue;
+    kept.push([key, value]);
+  }
   kept.sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv));
   url.search = '';
   for (const [key, value] of kept) url.searchParams.append(key, value);
@@ -67,43 +106,64 @@ export function extractSharedUrls(params: URLSearchParams): string[] {
   return [...found];
 }
 
-export function prepareImageRefs(markdown: string, baseUrl: string): { markdown: string; images: ClipImage[] } {
+/** Extracts the first normalized HTTP(S) URL from arbitrary clipboard text (e.g. WeChat / X share copy). */
+export function extractFirstUrlFromText(text: string): string | null {
+  for (const candidate of text.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
+    const clean = candidate.replace(/[),.;!?，。；！？）]+$/, '');
+    const url = normalizeClipUrl(clean);
+    if (url) return url;
+  }
+  return null;
+}
+
+export function prepareImageRefs(
+  markdown: string,
+  baseUrl: string,
+  initialStatus: 'linked' | 'pending' = 'linked',
+): { markdown: string; images: ClipImage[] } {
   const bySource = new Map<string, ClipImage>();
-  const body = markdown.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)(?:\s+"[^"]*")?\)/gi, (whole, alt: string, src: string) => {
+  const body = markdown.replace(/!\[([^\]]*)\]\((<?)([^\s>)]+)(?:>?)(?:\s+"[^"]*")?\)/gi, (whole, alt: string, _lt: string, rawSrc: string) => {
+    const src = rawSrc.replace(/^<|>$/g, '');
+    if (!src || src.startsWith('data:') || src.startsWith('#')) return whole;
     let source: string;
     try {
       const url = new URL(src, baseUrl);
       if (url.protocol !== 'https:' && url.protocol !== 'http:') return whole;
       url.hash = '';
-      source = url.href;
+      source = upgradeKnownHttpsImage(url.href);
     } catch { return whole; }
     let image = bySource.get(source);
     if (!image) {
       const ref = `clip-img-${bySource.size + 1}`;
-      image = { source, ref, status: 'pending', key: '', error: '' };
+      image = { source, ref, status: initialStatus, key: '', error: '' };
       bySource.set(source, image);
     }
     return `![${alt.replace(/[\[\]]/g, ' ')}][${image.ref}]`;
   });
   const images = [...bySource.values()];
-  return { markdown: body + applyImageDefinitions(body, images), images };
+  return { markdown: applyImageDefinitions(body, images), images };
 }
 
-// A valid inline image that makes no network request while a picture is missing.
+// A valid inline image that makes no network request while a picture is missing during explicit R2 archiving.
 const UNSAVED_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
 const FOOTER_RE = /\n*<!-- clip-unsaved-images:start -->[\s\S]*?<!-- clip-unsaved-images:end -->/g;
 
-/** Reference definitions live at the tail, so retries never move body anchors. */
+/** Reference definitions live at the tail, so archiving/retries never move body anchors. */
 export function applyImageDefinitions(markdown: string, images: ClipImage[]): string {
   const body = markdown.replace(FOOTER_RE, '').replace(/\n*^\[clip-img-\d+\]: .*$/gm, '').trimEnd();
   if (images.length === 0) return body;
   const lines = images.map((image) => {
-    const local = image.status === 'saved' && image.key ? image.key.replace(/^剪藏\//, '') : '';
-    return `[${image.ref}]: <${local || UNSAVED_IMAGE}>`;
+    if (image.status === 'saved' && image.key) {
+      return `[${image.ref}]: <${image.key.replace(/^剪藏\//, '')}>`;
+    }
+    if (image.status === 'linked') {
+      return `[${image.ref}]: <${image.source}>`;
+    }
+    return `[${image.ref}]: <${UNSAVED_IMAGE}>`;
   });
-  const unsaved = images.filter((image) => image.status !== 'saved');
+  const unsaved = images.filter((image) => image.status === 'pending' || image.status === 'failed');
   if (unsaved.length === 0) return `${body}\n\n${lines.join('\n')}`;
-  // Keep original links clickable, but never as img src: viewing must not ping external hosts.
+  // Keep original links clickable, but never as img src while archiving failed/pending: viewing must not ping external hosts.
   const links = unsaved.map((image) => {
     const number = image.ref.replace('clip-img-', '');
     return `- 配图 ${number}：[查看原图](<${image.source}>)`;
@@ -112,8 +172,8 @@ export function applyImageDefinitions(markdown: string, images: ClipImage[]): st
 }
 
 export function imageWarning(images: ClipImage[]): string {
-  const unsaved = images.filter((image) => image.status !== 'saved').length;
-  return unsaved ? `${unsaved} 张配图尚未保存到 R2，未自动加载外链；可稍后重试补图` : '';
+  const unsaved = images.filter((image) => image.status === 'pending' || image.status === 'failed');
+  return unsaved.length ? `${unsaved.length} 张配图尚未保存到 R2，未自动加载外链；可稍后重试补图` : '';
 }
 
 export function safeClipTitle(title: string): string {
