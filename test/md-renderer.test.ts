@@ -58,6 +58,14 @@ describe('renderMarkdown CJK emphasis', () => {
     expect(result.html).toContain('<strong>粗<em>（斜）</em>粗</strong>');
   });
 
+  it('closes bold ending with fullwidth period when followed by CJK text', () => {
+    const source =
+      'handle 的意思是：**我知道它存在，也知道怎么取，但我现在不把它展开。**这样做的好处是，context 窗口变成了一个类似虚拟内存的系统。';
+    const result = renderMarkdown(source, { docPath: 'docs/cjk.md' });
+    expect(result.html).toContain('<strong>我知道它存在，也知道怎么取，但我现在不把它展开。</strong>这样做');
+    expect(result.html).not.toContain('**');
+  });
+
   it('keeps non-flanking asterisks literal', () => {
     const result = renderMarkdown('2 * 3 = 6', { docPath: 'docs/math.md' });
     expect(result.html).toContain('2 * 3 = 6');

@@ -1,7 +1,7 @@
 import { DOMParser } from 'linkedom';
 import { isXHost, prepareImageRefs, upgradeKnownHttpsImage, type ClipImage } from '../../shared/clips';
 import { assertPublicHostname, checkedTarget, parseClipPolicy, PermanentClipError } from './policy';
-import { isWechatArticleHost, preprocessWechatDocument } from './wechat';
+import { isWechatArticleHost, preprocessWechatDocument, stripWechatScriptMarkup } from './wechat';
 import { fetchXClip } from './x';
 
 // Defuddle's bundled Turndown resolves this at conversion time. Set once per isolate,
@@ -120,6 +120,9 @@ export async function extractArticle(html: string, url: string, clipId = 'clip')
 }
 
 const MAX_HTML_BYTES = 3 * 1024 * 1024;
+// WeChat ships several MB of inline scripts even for short posts; allow more raw HTML
+// here and strip those scripts before parsing.
+const MAX_WECHAT_HTML_BYTES = 10 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 
 async function readLimited(res: Response, limit: number): Promise<ArrayBuffer> {
@@ -182,11 +185,12 @@ export async function fetchArticle(url: string, allowlist: string, clipId = 'cli
     if (!(res.headers.get('content-type') ?? '').toLowerCase().includes('text/html')) {
       throw new PermanentClipError('目标不是 HTML 文章，已保留原始链接');
     }
-    return extractArticle(
-      decodeHtml(await readLimited(res, MAX_HTML_BYTES), res.headers.get('content-type') ?? ''),
-      current.href,
-      clipId,
+    const wechat = isWechatArticleHost(current.hostname);
+    const html = decodeHtml(
+      await readLimited(res, wechat ? MAX_WECHAT_HTML_BYTES : MAX_HTML_BYTES),
+      res.headers.get('content-type') ?? '',
     );
+    return extractArticle(wechat ? stripWechatScriptMarkup(html) : html, current.href, clipId);
   }
   throw new Error('网站跳转次数过多，已保留原始链接');
 }

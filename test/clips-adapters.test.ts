@@ -60,6 +60,34 @@ describe('WeChat Official Account extraction', () => {
   });
 });
 
+describe('WeChat page size limit', () => {
+  it('extracts multi-MB WeChat pages by stripping inline scripts before parsing, keeping the 3 MB cap elsewhere', async () => {
+    const inlineScript = `<script>var a="${'x'.repeat(4 * 1024 * 1024)}";</script>`;
+    const page = `<!doctype html><html><head><title>微信公众平台</title>${inlineScript}</head><body>
+      <h1 id="activity-name">短推文</h1><a id="js_name">测试号</a>
+      <div id="js_content"><p>${'这是一篇正文很短但页面内联脚本超过四个兆的公众号文章，用于验证不会误报页面超过大小限制。'.repeat(3)}</p></div>
+    </body></html>`;
+    expect(Buffer.byteLength(page)).toBeGreaterThan(3 * 1024 * 1024);
+    const mockFetch = (body: string) =>
+      vi.fn(async (input: string | URL) => {
+        const u = String(input);
+        if (u.includes('cloudflare-dns.com')) {
+          return new Response(JSON.stringify({ Status: 0, Answer: [{ type: 1, data: '93.184.216.34' }] }), { status: 200 });
+        }
+        return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+      });
+
+    vi.stubGlobal('fetch', mockFetch(page));
+    const res = await fetchArticle('https://mp.weixin.qq.com/s/big-script-short-post', '*');
+    expect(res.title).toBe('短推文');
+    expect(res.markdown).toContain('正文很短');
+
+    const hugeOther = `<!doctype html><html><head><title>Big</title></head><body><article>${'x'.repeat(3 * 1024 * 1024 + 10)}</article></body></html>`;
+    vi.stubGlobal('fetch', mockFetch(hugeOther));
+    await expect(fetchArticle('https://indie.example/huge', '*')).rejects.toThrow('页面超过大小限制');
+  });
+});
+
 describe('X (x.com / twitter.com) extraction', () => {
   it('parses standard status, /i/status, and article URLs', () => {
     expect(parseXUrl('https://x.com/dan_abramov/status/1234567890')).toEqual({ screenName: 'dan_abramov', statusId: '1234567890' });

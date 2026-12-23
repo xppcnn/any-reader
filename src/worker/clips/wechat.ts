@@ -22,6 +22,15 @@ export function isWechatArticleHost(hostname: string): boolean {
   return hostname.toLowerCase() === 'mp.weixin.qq.com';
 }
 
+/**
+ * Drops inline scripts before DOM parsing. WeChat article pages embed ~4 MB of
+ * framework JS regardless of article length, which otherwise blows the HTML
+ * size cap and wastes parse CPU on content that is removed right after parse.
+ */
+export function stripWechatScriptMarkup(html: string): string {
+  return html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '').replace(/<script\b[^>]*\/\s*>/gi, '');
+}
+
 export function preprocessWechatDocument(document: Document, _rawHtml: string): WechatPreprocessResult {
   document.querySelectorAll('script,style,noscript,template').forEach((node) => node.remove());
 

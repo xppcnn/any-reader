@@ -201,7 +201,7 @@ export function ClipPanel({
 
         <div className="clip-body">
           <section className="clip-composer" aria-label="收藏新网页">
-            <form className="clip-form" onSubmit={(event) => void submit(event)}>
+            <form className="clip-form" autoComplete="off" data-form-type="other" onSubmit={(event) => void submit(event)}>
               <div className="clip-field-head">
                 <label className="clip-field-label" htmlFor="clip-url-input">
                   网页链接
@@ -219,10 +219,16 @@ export function ClipPanel({
                 <input
                   id="clip-url-input"
                   className="clip-input"
-                  type="url"
+                  type="text"
                   inputMode="url"
+                  name="clip-url"
                   autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
                   spellCheck={false}
+                  data-form-type="other"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   aria-label="网页地址"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
@@ -500,6 +506,13 @@ export function ClipPanel({
                           <textarea
                             className="clip-textarea"
                             aria-label="手动补录 Markdown 或正文"
+                            autoComplete="off"
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            data-form-type="other"
+                            data-lpignore="true"
+                            data-1p-ignore="true"
                             value={manual}
                             onChange={(e) => setManual(e.target.value)}
                             rows={7}

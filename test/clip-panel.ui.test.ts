@@ -88,6 +88,13 @@ describe('ClipPanel clipboard paste & archive-images UI', () => {
     });
     const input = host.querySelector<HTMLInputElement>('#clip-url-input')!;
     expect(input.value).toBe('https://mp.weixin.qq.com/s/demo123');
+    // Keep iOS/Android password managers from treating the URL box as a credential field.
+    expect(input.getAttribute('type')).toBe('text');
+    expect(input.getAttribute('inputmode')).toBe('url');
+    expect(input.getAttribute('autocomplete')).toBe('off');
+    expect(input.getAttribute('autocorrect')).toBe('off');
+    expect(input.getAttribute('autocapitalize')).toBe('none');
+    expect(input.closest('form')?.getAttribute('autocomplete')).toBe('off');
 
     // Click manual archive-images button
     const archiveBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
