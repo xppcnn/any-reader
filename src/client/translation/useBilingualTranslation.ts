@@ -4,7 +4,6 @@ import {
   isActiveTranslationJobStatus,
   MAX_TRANSLATION_JOB_ITEMS,
   TRANSLATION_TARGET_LANG,
-  type ActiveTranslationMode,
   type TranslationJobSummary,
   type TranslationMode,
 } from '../../shared/translation';
@@ -18,41 +17,12 @@ import {
   translateDocBatch,
 } from '../translationApi';
 import { TranslationQueueController, type TranslationStats } from './controller';
+import { EMPTY_TRANSLATION_STATS, readPreferredTranslationMode, savePreferredTranslationMode } from './prefs';
 import { clearTranslationDom, extractTranslatableSegments, type TranslatableSegment } from './segments';
 
-const ACTIVE_MODE_KEY = 'any-reader:tr-active-mode';
+export { EMPTY_TRANSLATION_STATS, readPreferredTranslationMode, savePreferredTranslationMode };
+
 const JOB_POLL_INTERVAL_MS = 4000;
-
-export function readPreferredTranslationMode(): ActiveTranslationMode {
-  try {
-    const raw = window.localStorage.getItem(ACTIVE_MODE_KEY);
-    if (raw === 'translated' || raw === 'bilingual') return raw;
-  } catch {
-    // ignore unavailable storage
-  }
-  return 'bilingual';
-}
-
-export function savePreferredTranslationMode(mode: ActiveTranslationMode): void {
-  try {
-    window.localStorage.setItem(ACTIVE_MODE_KEY, mode);
-  } catch {
-    // ignore unavailable storage
-  }
-}
-
-export const EMPTY_TRANSLATION_STATS: TranslationStats = {
-  total: 0,
-  done: 0,
-  loading: 0,
-  failed: 0,
-  busy: false,
-  cacheLoaded: false,
-  error: null,
-  backgroundJob: null,
-  jobSubmitting: false,
-  jobNotice: null,
-};
 
 export interface UseBilingualTranslationOptions {
   docPath: string;

@@ -1,15 +1,17 @@
 import { Calendar, Clock } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import 'katex/dist/katex.min.css';
+import { useEffect, useMemo, useRef } from 'react';
 import type { MouseEvent } from 'react';
 import type { TranslationMode } from '../../shared/translation';
 import type { Annotation } from '../../shared/types';
 import { safeDecode } from '../../shared/path';
 import { applyAnnotationHighlights } from '../annotations/highlight';
+import { estimateReadingMinutes } from '../format';
 import { tagBlocks } from '../progress';
 import { clearTextMarks } from '../text-marks';
 import type { TranslationStats } from '../translation/controller';
 import { useBilingualTranslation } from '../translation/useBilingualTranslation';
-import type { RenderedMarkdown } from './md-renderer';
+import { renderMarkdown, type RenderedMarkdown, type TocItem } from './md-renderer';
 import { renderMermaidBlocks } from './mermaid';
 
 export interface MdTranslationHandle {
@@ -20,11 +22,14 @@ export interface MdTranslationHandle {
 
 export interface MdViewerProps {
   docPath: string;
-  rendered: RenderedMarkdown;
-  minutes: number;
+  content?: string;
+  rendered?: RenderedMarkdown;
+  minutes?: number;
   theme: 'light' | 'dark';
   initialHash?: string;
   onOpenDoc: (path: string, hash?: string) => void;
+  onTocChange?: (toc: TocItem[]) => void;
+  onReady?: () => void;
   annotations?: Annotation[];
   onAnnotationClick?: (annotation: Annotation, element: HTMLElement) => void;
   onUnresolved?: (ids: Set<string>) => void;
@@ -52,11 +57,14 @@ async function copyCode(button: HTMLButtonElement): Promise<void> {
 
 export function MdViewer({
   docPath,
-  rendered,
-  minutes,
+  content,
+  rendered: renderedProp,
+  minutes: minutesProp,
   theme,
   initialHash,
   onOpenDoc,
+  onTocChange,
+  onReady,
   annotations = [],
   onAnnotationClick,
   onUnresolved,
@@ -67,9 +75,24 @@ export function MdViewer({
   onTranslationHandle,
   onUnauthorized,
 }: MdViewerProps) {
+  const rendered = useMemo(
+    () => renderedProp ?? renderMarkdown(content ?? '', { docPath }),
+    [renderedProp, content, docPath],
+  );
+  const minutes = useMemo(
+    () => minutesProp ?? estimateReadingMinutes(content ?? ''),
+    [minutesProp, content],
+  );
+
   const contentRef = useRef<HTMLDivElement | null>(null);
   const onUnresolvedRef = useRef(onUnresolved);
   onUnresolvedRef.current = onUnresolved;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+
+  useEffect(() => {
+    onTocChange?.(rendered.toc);
+  }, [rendered.toc, onTocChange]);
 
   const { retranslate, startBackground, cancelBackground } = useBilingualTranslation({
     docPath,
@@ -150,6 +173,7 @@ export function MdViewer({
       }
     }
     onUnresolvedRef.current?.(unresolved);
+    onReadyRef.current?.();
   }, [rendered.html, annotations]);
 
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {

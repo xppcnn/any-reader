@@ -21,41 +21,43 @@ import {
 } from './api';
 import { resolveFirstDoc } from './bookshelf';
 import { AnnotationBubble } from './components/AnnotationBubble';
-import { AnnotationsPanel } from './components/AnnotationsPanel';
-import { GlobalAnnotationsView } from './components/GlobalAnnotationsView';
 import { ImageActions, type ImageAskInput, type ImageCollectInput } from './components/ImageActions';
 import { SelectionActionBar } from './components/SelectionActionBar';
-import { AskPanel } from './components/AskPanel';
 import { buildImageAskTarget, contextForFreeAsk, contextFromPdfPage, contextFromTextSelection, type AskTarget } from './ai/context';
 import { Bookshelf } from './components/Bookshelf';
-import { ClipPanel } from './components/ClipPanel';
 import { extractSharedUrls } from '../shared/clips';
 import { LoginView } from './components/LoginView';
 import { MobileRadialMenu, type RadialMenuItem } from './components/MobileRadialMenu';
-import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarTree } from './components/SidebarTree';
 import { TopBar, type FontSize } from './components/TopBar';
 import { TocPanel } from './components/TocPanel';
-import { TranslationBar } from './components/TranslationBar';
-import { estimateReadingMinutes } from './format';
 import { buildReaderUrl, parseReaderLocation } from './url';
-import { MdViewer, type MdTranslationHandle } from './viewers/MdViewer';
+import type { MdTranslationHandle } from './viewers/MdViewer';
 import type { TranslationStats } from './translation/controller';
 import {
   EMPTY_TRANSLATION_STATS,
   readPreferredTranslationMode,
   savePreferredTranslationMode,
-} from './translation/useBilingualTranslation';
+} from './translation/prefs';
 import { PdfNavPanel } from './components/PdfNavPanel';
-import { PlainTextViewer } from './viewers/PlainTextViewer';
 import { UnsupportedViewer } from './viewers/UnsupportedViewer';
-import { renderMarkdown, type RenderedMarkdown } from './viewers/md-renderer';
+import type { TocItem } from './viewers/md-renderer';
 import { selectResumeDoc } from './progress';
 import { useReadingProgress } from './useReadingProgress';
 import { viewerKindFor } from './viewers/registry';
 import type { PdfController } from './viewers/PdfViewer';
 
 const PdfViewer = lazy(() => import('./viewers/PdfViewer'));
+const MdViewer = lazy(() => import('./viewers/MdViewer').then((m) => ({ default: m.MdViewer })));
+const PlainTextViewer = lazy(() => import('./viewers/PlainTextViewer').then((m) => ({ default: m.PlainTextViewer })));
+const AskPanel = lazy(() => import('./components/AskPanel').then((m) => ({ default: m.AskPanel })));
+const ClipPanel = lazy(() => import('./components/ClipPanel').then((m) => ({ default: m.ClipPanel })));
+const AnnotationsPanel = lazy(() => import('./components/AnnotationsPanel').then((m) => ({ default: m.AnnotationsPanel })));
+const GlobalAnnotationsView = lazy(() =>
+  import('./components/GlobalAnnotationsView').then((m) => ({ default: m.GlobalAnnotationsView })),
+);
+const SettingsPanel = lazy(() => import('./components/SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
+const TranslationBar = lazy(() => import('./components/TranslationBar').then((m) => ({ default: m.TranslationBar })));
 
 const THEME_KEY = 'any-reader:theme';
 const FONT_KEY = 'any-reader:font-size';
@@ -117,7 +119,8 @@ export default function App() {
   const pendingJumpRef = useRef<Annotation | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<{ total: number; current: number }>({ total: 0, current: 1 });
-  const [pdfReady, setPdfReady] = useState(false);
+  const [viewerReady, setViewerReady] = useState(false);
+  const [mdToc, setMdToc] = useState<TocItem[]>([]);
   const pdfControllerRef = useRef<PdfController | null>(null);
   const [trBarOpen, setTrBarOpen] = useState(false);
   const [trMode, setTrMode] = useState<TranslationMode>('original');
@@ -125,14 +128,15 @@ export default function App() {
   const trHandleRef = useRef<MdTranslationHandle | null>(null);
 
   useEffect(() => {
-    setPdfReady(false);
+    setViewerReady(false);
+    setMdToc([]);
     setPdfInfo({ total: 0, current: 1 });
     pdfControllerRef.current = null;
     setTrBarOpen(false);
     setTrMode('original');
     setTrStats(EMPTY_TRANSLATION_STATS);
     trHandleRef.current = null;
-  }, [docPath]);
+  }, [docPath, reloadToken]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-appearance', theme);
@@ -241,15 +245,6 @@ export default function App() {
     };
   }, [auth, docPath, reloadToken, handleUnauthorized]);
 
-  const markdownInfo = useMemo((): { rendered: RenderedMarkdown; minutes: number } | null => {
-    if (!docPath || docState.status !== 'ready' || typeof docState.content !== 'string') return null;
-    if (viewerKindFor(docPath) !== 'markdown') return null;
-    return {
-      rendered: renderMarkdown(docState.content, { docPath }),
-      minutes: estimateReadingMinutes(docState.content),
-    };
-  }, [docPath, docState]);
-
   const openDoc = useCallback((path: string, hash?: string) => {
     if (!isValidKey(path)) return;
     setDocPath(path);
@@ -324,7 +319,7 @@ export default function App() {
     window.history.replaceState({}, '', '/');
   };
 
-  const handlePdfReady = useCallback(() => setPdfReady(true), []);
+  const handleViewerReady = useCallback(() => setViewerReady(true), []);
   const handlePdfController = useCallback((controller: PdfController | null) => {
     pdfControllerRef.current = controller;
   }, []);
@@ -336,7 +331,7 @@ export default function App() {
     ready:
       auth === 'authenticated' &&
       docState.status === 'ready' &&
-      (docKind !== 'pdf' || pdfReady),
+      (docKind === 'unsupported' || viewerReady),
     hasHash: Boolean(docHash),
     onUnauthorized: handleUnauthorized,
   });
@@ -522,11 +517,11 @@ export default function App() {
     if (!pending || !docPath || pending.docPath !== docPath) return;
     if (docState.status !== 'ready') return;
     if (!annotations.some((item) => item.id === pending.id)) return;
-    if (docKind === 'pdf' && !pdfReady) return;
+    if (docKind !== 'unsupported' && !viewerReady) return;
     pendingJumpRef.current = null;
     const timer = window.setTimeout(() => jumpToAnnotation(pending), 140);
     return () => window.clearTimeout(timer);
-  }, [annotations, docPath, docKind, docState.status, pdfReady, jumpToAnnotation]);
+  }, [annotations, docPath, docKind, docState.status, viewerReady, jumpToAnnotation]);
 
   const toggleTocPanel = useCallback(() => {
     setTocOpen((prev) => {
@@ -652,18 +647,20 @@ export default function App() {
     );
   }
 
-  const settingsPanel = (
-    <SettingsPanel
-      open={settingsOpen}
-      theme={theme}
-      fontSize={fontSize}
-      username={username}
-      onChangeTheme={setTheme}
-      onChangeFontSize={setFontSize}
-      onLogout={() => void handleLogout()}
-      onClose={() => setSettingsOpen(false)}
-    />
-  );
+  const settingsPanel = settingsOpen ? (
+    <Suspense fallback={null}>
+      <SettingsPanel
+        open={settingsOpen}
+        theme={theme}
+        fontSize={fontSize}
+        username={username}
+        onChangeTheme={setTheme}
+        onChangeFontSize={setFontSize}
+        onLogout={() => void handleLogout()}
+        onClose={() => setSettingsOpen(false)}
+      />
+    </Suspense>
+  ) : null;
 
   if (!docPath) {
     return (
@@ -687,21 +684,27 @@ export default function App() {
             />
             <div className="shelf-scroll">
               {shelfAnnotations ? (
-                <GlobalAnnotationsView onOpenAnnotation={handleOpenGlobalAnnotation} onUnauthorized={handleUnauthorized} />
+                <Suspense fallback={<div className="doc-state">正在加载摘录…</div>}>
+                  <GlobalAnnotationsView onOpenAnnotation={handleOpenGlobalAnnotation} onUnauthorized={handleUnauthorized} />
+                </Suspense>
               ) : (
                 <Bookshelf onOpenFile={openDoc} onUnauthorized={handleUnauthorized} />
               )}
             </div>
           </div>
         </div>
-        {clipsOpen ? <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} /> : null}
+        {clipsOpen ? (
+          <Suspense fallback={null}>
+            <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} />
+          </Suspense>
+        ) : null}
         {settingsPanel}
       </>
     );
   }
 
   const kind = docKind;
-  const toc = markdownInfo?.rendered.toc ?? [];
+  const toc = kind === 'markdown' ? mdToc : [];
 
   let contentNode: ReactNode;
   if (docState.status === 'loading' || docState.status === 'idle') {
@@ -715,25 +718,28 @@ export default function App() {
         </button>
       </div>
     );
-  } else if (kind === 'markdown' && markdownInfo) {
+  } else if (kind === 'markdown' && typeof docState.content === 'string') {
     contentNode = (
-      <MdViewer
-        docPath={docPath}
-        rendered={markdownInfo.rendered}
-        minutes={markdownInfo.minutes}
-        theme={theme}
-        initialHash={docHash ?? undefined}
-        onOpenDoc={openDoc}
-        annotations={annotations}
-        onAnnotationClick={handleAnnotationClick}
-        onUnresolved={handleUnresolved}
-        translationMode={trMode}
-        translationEnabled={aiEnabled}
-        translationBarOpen={trBarOpen}
-        onTranslationStats={setTrStats}
-        onTranslationHandle={handleTranslationHandle}
-        onUnauthorized={handleUnauthorized}
-      />
+      <Suspense fallback={<div className="doc-state">正在加载文档…</div>}>
+        <MdViewer
+          docPath={docPath}
+          content={docState.content}
+          theme={theme}
+          initialHash={docHash ?? undefined}
+          onOpenDoc={openDoc}
+          onTocChange={setMdToc}
+          onReady={handleViewerReady}
+          annotations={annotations}
+          onAnnotationClick={handleAnnotationClick}
+          onUnresolved={handleUnresolved}
+          translationMode={trMode}
+          translationEnabled={aiEnabled}
+          translationBarOpen={trBarOpen}
+          onTranslationStats={setTrStats}
+          onTranslationHandle={handleTranslationHandle}
+          onUnauthorized={handleUnauthorized}
+        />
+      </Suspense>
     );
   } else if (kind === 'pdf') {
     contentNode = (
@@ -744,7 +750,7 @@ export default function App() {
           onAnnotationClick={handleAnnotationClick}
           aiEnabled={aiEnabled}
           onAskPage={handleAskPdfPage}
-          onReady={handlePdfReady}
+          onReady={handleViewerReady}
           onInfo={setPdfInfo}
           onController={handlePdfController}
         />
@@ -752,13 +758,16 @@ export default function App() {
     );
   } else if (kind === 'text' && typeof docState.content === 'string') {
     contentNode = (
-      <PlainTextViewer
-        docPath={docPath}
-        content={docState.content}
-        annotations={annotations}
-        onAnnotationClick={handleAnnotationClick}
-        onUnresolved={handleUnresolved}
-      />
+      <Suspense fallback={<div className="doc-state">正在加载文档…</div>}>
+        <PlainTextViewer
+          docPath={docPath}
+          content={docState.content}
+          onReady={handleViewerReady}
+          annotations={annotations}
+          onAnnotationClick={handleAnnotationClick}
+          onUnresolved={handleUnresolved}
+        />
+      </Suspense>
     );
   } else if (kind === 'unsupported') {
     contentNode = <UnsupportedViewer docPath={docPath} />;
@@ -873,15 +882,17 @@ export default function App() {
             onToggleTranslate={kind === 'markdown' && aiEnabled ? handleToggleTranslate : undefined}
           />
           {kind === 'markdown' && aiEnabled && trBarOpen && docState.status === 'ready' ? (
-            <TranslationBar
-              mode={trMode}
-              stats={trStats}
-              onChangeMode={handleChangeTrMode}
-              onRetranslate={handleRetranslate}
-              onStartBackground={handleStartBackgroundTranslation}
-              onCancelBackground={handleCancelBackgroundTranslation}
-              onClose={handleCloseTrBar}
-            />
+            <Suspense fallback={null}>
+              <TranslationBar
+                mode={trMode}
+                stats={trStats}
+                onChangeMode={handleChangeTrMode}
+                onRetranslate={handleRetranslate}
+                onStartBackground={handleStartBackgroundTranslation}
+                onCancelBackground={handleCancelBackgroundTranslation}
+                onClose={handleCloseTrBar}
+              />
+            </Suspense>
           ) : null}
           {toast && !restoredNotice ? (
             <div
@@ -942,14 +953,16 @@ export default function App() {
         </div>
 
         {showDesktopAnnotations ? (
-          <AnnotationsPanel
-            annotations={annotations}
-            unresolvedIds={unresolvedIds}
-            onJump={jumpToAnnotation}
-            onUpdateNote={handleUpdateNote}
-            onDelete={handleDeleteAnnotation}
-            onClose={() => setAnnotationsOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <AnnotationsPanel
+              annotations={annotations}
+              unresolvedIds={unresolvedIds}
+              onJump={jumpToAnnotation}
+              onUpdateNote={handleUpdateNote}
+              onDelete={handleDeleteAnnotation}
+              onClose={() => setAnnotationsOpen(false)}
+            />
+          </Suspense>
         ) : showDesktopToc ? (
           kind === 'pdf' ? (
             <PdfNavPanel
@@ -964,16 +977,18 @@ export default function App() {
         ) : null}
 
         {askTarget ? (
-          <AskPanel
-            key={askSession}
-            target={askTarget}
-            docPath={docPath}
-            onClose={closeAsk}
-            onToast={notify}
-            onAutoSave={handleAutoSaveQa}
-            onSaveToExcerpt={handleSaveQaToExcerpt}
-            onUnauthorized={handleUnauthorized}
-          />
+          <Suspense fallback={null}>
+            <AskPanel
+              key={askSession}
+              target={askTarget}
+              docPath={docPath}
+              onClose={closeAsk}
+              onToast={notify}
+              onAutoSave={handleAutoSaveQa}
+              onSaveToExcerpt={handleSaveQaToExcerpt}
+              onUnauthorized={handleUnauthorized}
+            />
+          </Suspense>
         ) : null}
 
         {drawer ? (
@@ -1030,14 +1045,16 @@ export default function App() {
 
               {drawer === 'annotations' ? (
                 <div className="drawer-toc">
-                  <AnnotationsPanel
-                    annotations={annotations}
-                    unresolvedIds={unresolvedIds}
-                    onJump={jumpToAnnotation}
-                    onUpdateNote={handleUpdateNote}
-                    onDelete={handleDeleteAnnotation}
-                    showHeader={false}
-                  />
+                  <Suspense fallback={<div className="doc-state">正在加载摘录…</div>}>
+                    <AnnotationsPanel
+                      annotations={annotations}
+                      unresolvedIds={unresolvedIds}
+                      onJump={jumpToAnnotation}
+                      onUpdateNote={handleUpdateNote}
+                      onDelete={handleDeleteAnnotation}
+                      showHeader={false}
+                    />
+                  </Suspense>
                 </div>
               ) : activeNavTab === 'tree' ? (
                 <div className="drawer-tree">
@@ -1072,7 +1089,11 @@ export default function App() {
         ) : null}
       </div>
       <MobileRadialMenu items={radialItems} hidden={radialHidden} />
-      {clipsOpen ? <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} /> : null}
+      {clipsOpen ? (
+        <Suspense fallback={null}>
+          <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} />
+        </Suspense>
+      ) : null}
       {settingsPanel}
     </>
   );

@@ -1,16 +1,17 @@
 import { BookOpen, ChevronRight, FileText, Library, Upload } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { ProgressEntry, TreeResponse } from '../../shared/types';
 import { ApiRequestError, fetchAllProgress, fetchTree } from '../api';
 import { buildShelfBooks, countDirectDocs, resolveFirstDoc, type ShelfBook } from '../bookshelf';
 import { formatFileSize } from '../format';
-import { UploadDialog } from './UploadDialog';
 import {
   folderMetaLabel,
   folderProgress,
   selectResumeDoc,
   singleMetaLabel,
 } from '../progress';
+
+const UploadDialog = lazy(() => import('./UploadDialog').then((m) => ({ default: m.UploadDialog })));
 
 export interface BookshelfProps {
   onOpenFile: (path: string) => void;
@@ -267,12 +268,16 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
         </>
       ) : null}
 
-      <UploadDialog
-        open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
-        onUploaded={() => setReloadToken((value) => value + 1)}
-        onUnauthorized={onUnauthorized}
-      />
+      {uploadOpen ? (
+        <Suspense fallback={null}>
+          <UploadDialog
+            open={uploadOpen}
+            onClose={() => setUploadOpen(false)}
+            onUploaded={() => setReloadToken((value) => value + 1)}
+            onUnauthorized={onUnauthorized}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

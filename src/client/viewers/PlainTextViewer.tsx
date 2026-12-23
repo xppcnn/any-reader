@@ -7,18 +7,21 @@ import { highlightCode, languageForPath } from './highlight';
 export interface PlainTextViewerProps {
   docPath: string;
   content: string;
+  onReady?: () => void;
   annotations?: Annotation[];
   onAnnotationClick?: (annotation: Annotation, element: HTMLElement) => void;
   onUnresolved?: (ids: Set<string>) => void;
 }
 
-export function PlainTextViewer({ docPath, content, annotations = [], onAnnotationClick, onUnresolved }: PlainTextViewerProps) {
+export function PlainTextViewer({ docPath, content, onReady, annotations = [], onAnnotationClick, onUnresolved }: PlainTextViewerProps) {
   const language = languageForPath(docPath);
   const highlighted = language ? highlightCode(content, language) : null;
   const fileName = docPath.slice(docPath.lastIndexOf('/') + 1);
   const preRef = useRef<HTMLPreElement | null>(null);
   const onUnresolvedRef = useRef(onUnresolved);
   onUnresolvedRef.current = onUnresolved;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     const root = preRef.current;
@@ -26,6 +29,7 @@ export function PlainTextViewer({ docPath, content, annotations = [], onAnnotati
     const textItems = annotations.filter((annotation) => annotation.targetType === 'text');
     const result = applyAnnotationHighlights(root, textItems);
     onUnresolvedRef.current?.(new Set(result.unresolved.map((item) => item.id)));
+    onReadyRef.current?.();
   }, [content, annotations, highlighted]);
 
   const handleClick = (event: MouseEvent<HTMLPreElement>) => {
