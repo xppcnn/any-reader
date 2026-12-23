@@ -2,7 +2,7 @@
 
 跨端私有文档阅读器：把一整套 Markdown 目录、PDF、图片与剪藏文章放进私有 Cloudflare R2，通过 Cloudflare Workers + D1 + Queues 与内置单账号登录页，在公司电脑、个人电脑与手机上安全地阅读、摘录、AI 伴读与中英对照翻译。
 
-设计文档：`docs/phase1-design.md`、`docs/phase2-design.md`、`docs/artideck/specs/2026-12-19-phase4-web-clipper-design.md`、`docs/artideck/specs/2026-12-21-bilingual-translation-design.md`、`docs/artideck/specs/2026-12-22-clipper-expansion-design.md`。
+设计文档：`docs/phase1-design.md`、`docs/phase2-design.md`、`docs/artideck/specs/2026-12-19-phase4-web-clipper-design.md`、`docs/artideck/specs/2026-12-21-bilingual-translation-design.md`、`docs/artideck/specs/2026-12-22-clipper-expansion-design.md`、`docs/artideck/specs/2026-12-22-background-translation-design.md`。
 
 ## 功能范围（已上线）
 
@@ -16,7 +16,7 @@
 - **PDF 在线阅读（Phase 2）**：pdf.js（`pdfjs-dist`）自托管 worker / cmaps / 字体 / wasm，连续滚动 + 视口虚拟化、适宽/缩放/页导航/文字层选择复制与全文高亮搜索。
 - **PWA（应用壳）与网页端上传（Phase 2）**：Service Worker 预缓存应用壳，`/api/*` 永不缓存；支持 Android PWA `share_target`；网页端支持桌面目录/多文件与手机多选上传（单文件上限 90MB）。
 - **摘录批注与 AI 伴读问答**：支持 Markdown / 纯文本 / PDF 划词收藏高亮、图片/Mermaid/PDF 单页摘录与笔记编辑、全局摘录视图与导出；集成 OpenAI 兼容流式 AI 伴读问答（文字、图片、图表、PDF 页图、全文与自由提问）并记录问答历史（D1 `annotations` / `qa_history`）。
-- **Markdown 中英对照翻译**：支持 `原文 / 双语 / 仅译文` 三态切换（段落下紧跟译文），复用现有 AI 配置按当前视口优先分批英译中，自动跳过代码块、公式、Mermaid 与纯中文段，按内容哈希持久化缓存至 D1（`translations`）实现跨端秒开，支持单篇重译与单段重试，全程保护阅读进度与划词批注偏移。
+- **Markdown 中英对照翻译（前台即时 + 后台全篇混合）**：支持 `原文 / 双语 / 仅译文` 三态切换（段落下紧跟译文），默认按当前视口优先分批英译中，自动跳过代码块、公式、Mermaid 与纯中文段，按内容哈希持久化缓存至 D1（`translations`）实现跨端秒开；控制条支持一键「后台全篇」，前端视口优先提交未译段清单至 D1（`translation_jobs`）并由独立 Cloudflare Queue（`any-reader-translations`）按小批（≤6 段 / 2400 字、1s 节流）顺序接力翻译，关闭页面或锁屏后后台照常完成，重开文档自动同步进度，支持随时取消与单篇重译，全程保护阅读进度与划词批注偏移。
 - **Phase 4 · 网页 / 微信公众号 / X 剪藏（稍后阅读）**：支持安卓 PWA 系统分享、Mac 无密钥跳转书签、剪贴板一键粘贴链接与手动补录；链接先入 D1（`clips`）后经 Cloudflare Queues + 定时扫描后台异步提取为 Markdown 写入 `剪藏/`。支持任意公网 HTTPS 博客（三态 `CLIP_ALLOWED_HOSTS` + DoH 双栈私网拦截）、微信公众号单篇（解锁 `#js_content`、清理跟踪参数、验证页识别）与 X（FxTwitter 主 + VxTwitter 备，覆盖单推/Note 长推/X Articles/引用/自回复串文 ≤10 条）。默认轻图片模式保留原图直链不占 R2，卡片支持按需手动「转存配图到 R2」并自动迁移图片摘录 `asset_key`。
 
 **尚未开始的主线阶段**：Phase 3（单目录加密分享，`/s/:token`、提取码、有效期与只读隔离，模块边界已在 `src/shared/path.ts` 预留）。
@@ -70,10 +70,11 @@ npm run verify:local # 真实本地 Workers + 模拟 R2 端到端流程（需先
 前置：已安装并登录 `wrangler`（`npx wrangler login`），账号已开通 R2（需绑定支持外币扣款的卡片；不超额不扣费），并准备一个自定义域名（R2 需绑卡激活，国内访问建议绑定自定义域名而非 `*.workers.dev`）。
 
 ```bash
-# 1. 创建私有 R2 桶、D1 数据库与剪藏队列（只需一次）
+# 1. 创建私有 R2 桶、D1 数据库与后台队列（只需一次）
 npx wrangler r2 bucket create any-reader-files
 npx wrangler d1 create any-reader-db   # 把输出的 database_id 填入 wrangler.jsonc 的 d1_databases
 npx wrangler queues create any-reader-clips
+npx wrangler queues create any-reader-translations
 npx wrangler d1 migrations apply any-reader-db --remote   # 或 npm run db:migrate:remote
 
 # 2. 写入运行时 Secret（不要写进仓库）
@@ -212,8 +213,11 @@ any-reader/
 | `/api/annotations/:id` | PATCH/DELETE | Owner | 更新笔记/问答或删除摘录 |
 | `/api/qa` | GET/POST/DELETE | Owner | 读取、保存与删除文档 AI 问答历史 |
 | `/api/ai/ask` | POST | Owner | 流式 SSE 代理 OpenAI 兼容推理接口（支持文字/图片/Mermaid/PDF 页图/全文/自由提问） |
-| `/api/translations` | GET/DELETE | Owner | 读取或清空单篇 Markdown 在 D1 中的英译中缓存（`DELETE` 严校验同源 `Origin`） |
-| `/api/translations/batch` | POST | Owner | 严校验同源 `Origin`；按批（≤10 段）查缓存并调 AI 翻译，校验占位符后写入 D1 |
+| `/api/translations` | GET/DELETE | Owner | 读取或清空单篇 Markdown 在 D1 中的英译中缓存（`DELETE` 严校验同源 `Origin` 并原子清理该篇后台任务） |
+| `/api/translations/batch` | POST | Owner | 严校验同源 `Origin`；按批（≤10 段）查缓存并调 AI 翻译，校验占位符后写入 D1；同文档有活跃后台任务且含未缓存段时返回 `409` |
+| `/api/translations/job` | GET | Owner | 查询当前文档的活跃后台全篇翻译任务（或 24 小时内最近一条终态摘要） |
+| `/api/translations/jobs` | POST | Owner | 严校验同源 `Origin`；提交最多 300 个未译段落清单（≤512 KB），去重剔除缓存后落 D1 并投递 `any-reader-translations` 队列 |
+| `/api/translations/jobs/:id` | DELETE | Owner | 严校验同源 `Origin`；显式取消进行中的后台全篇翻译任务并保留已译段落 |
 | `/api/clips` | GET/POST | Owner | 查询稍后阅读列表 / 保存新链接到 D1 并投递队列（`POST` 严校验同源 `Origin`） |
 | `/api/clips/:id/retry` | POST | Owner | 严校验同源 `Origin`；重新抓取失败链接或补齐未转存配图 |
 | `/api/clips/:id/archive-images` | POST | Owner | 严校验同源 `Origin`；按需将该篇外链配图分批转存到 R2 并同步迁移图片摘录 `asset_key` |
