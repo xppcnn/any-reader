@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TranslateBatchRequest, TranslateBatchResponse } from '../src/shared/translation';
 import { hashTranslationSource } from '../src/shared/translation';
 import { ApiRequestError } from '../src/client/api';
+import { BackgroundJobActiveError } from '../src/client/translationApi';
 import { TranslationQueueController } from '../src/client/translation/controller';
 import { extractTranslatableSegments } from '../src/client/translation/segments';
 
@@ -286,5 +287,93 @@ describe('TranslationQueueController', () => {
     await ctrl.waitForIdle();
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
     expect(ctrl.getStats().failed).toBe(0);
+  });
+
+  it('collects missing background items viewport-first (visible -> below -> above), deduplicates, and merges updates without clobbering done segments', async () => {
+    const paragraphs = [
+      'Above viewport zero.',
+      'Above viewport one.',
+      'Visible paragraph two.',
+      'Below viewport three.',
+      'Below viewport three.', // duplicate of #3
+    ];
+    const { content, segments } = makeDoc(paragraphs);
+    const ctrl = new TranslationQueueController({
+      docPath: 'clips/bg.md',
+      container: content,
+      segments,
+      getViewportSegments: () => ({ visible: [segments[2]!.id], prefetch: [] }),
+      api: {
+        fetchCache: async () => ({ items: {}, promptVersion: 1 }),
+        translateBatch: async () => ({ translations: {}, failed: [], cached: [] }),
+        deleteCache: async () => undefined,
+      },
+    });
+
+    const collected = ctrl.collectBackgroundItems(3);
+    expect(collected.truncated).toBe(true);
+    expect(collected.totalMissing).toBe(4);
+    expect(collected.items.map((i) => i.text)).toEqual([
+      'Visible paragraph two.',
+      'Below viewport three.',
+      'Above viewport zero.',
+    ]);
+
+    // Merge translations while in original mode -> tracks done state and renders immediately upon switching to bilingual
+    const h2 = hashTranslationSource(paragraphs[2]!);
+    ctrl.mergeTranslations({ [h2]: '可见第二段译文。' });
+    expect(ctrl.getStats().done).toBe(1);
+    expect(segments[2]!.hostEl.hidden).toBe(true);
+    expect(ctrl.collectBackgroundItems(10).totalMissing).toBe(3);
+
+    await ctrl.setMode('bilingual');
+    expect(segments[2]!.hostEl.hidden).toBe(false);
+    expect(segments[2]!.hostEl.textContent).toBe('可见第二段译文。');
+
+    // Byte-size budget cap truncates even when item count is below maxItems
+    const byteCapped = ctrl.collectBackgroundItems(100, 120);
+    expect(byteCapped.truncated).toBe(true);
+    expect(byteCapped.items.length).toBeLessThan(3);
+    expect(byteCapped.items.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('switches smoothly into background mode on 409 BackgroundJobActiveError without marking segments failed', async () => {
+    const { content, segments } = makeDoc(['Concurrent tab paragraph.']);
+    const onBackgroundJobDetected = vi.fn();
+    const activeJob = {
+      id: 'job-conflict-1',
+      docPath: 'clips/conflict.md',
+      targetLang: 'zh' as const,
+      status: 'running' as const,
+      totalCount: 5,
+      doneCount: 1,
+      failedCount: 0,
+      error: '',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const ctrl = new TranslationQueueController({
+      docPath: 'clips/conflict.md',
+      container: content,
+      segments,
+      onBackgroundJobDetected,
+      api: {
+        fetchCache: async () => ({ items: {}, promptVersion: 1 }),
+        translateBatch: async () => {
+          throw new BackgroundJobActiveError('后台全篇翻译正在进行中', activeJob);
+        },
+        deleteCache: async () => undefined,
+      },
+    });
+
+    await ctrl.setMode('bilingual');
+    ctrl.markIntersecting([segments[0]!.id], 'visible');
+    await ctrl.waitForIdle();
+
+    expect(onBackgroundJobDetected).toHaveBeenCalledWith(activeJob);
+    expect(ctrl.getStats().failed).toBe(0);
+    expect(ctrl.getStats().error).toBeNull();
+    expect(segments[0]!.hostEl.dataset.trStatus).toBe('idle');
   });
 });

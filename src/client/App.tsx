@@ -462,6 +462,16 @@ export default function App() {
     void trHandleRef.current.retranslate();
   }, [trMode, notify]);
 
+  const handleStartBackgroundTranslation = useCallback(() => {
+    if (!trHandleRef.current) return;
+    void trHandleRef.current.startBackground();
+  }, []);
+
+  const handleCancelBackgroundTranslation = useCallback(() => {
+    if (!trHandleRef.current) return;
+    void trHandleRef.current.cancelBackground();
+  }, []);
+
   const handleTranslationHandle = useCallback((handle: MdTranslationHandle | null) => {
     trHandleRef.current = handle;
   }, []);
@@ -719,6 +729,7 @@ export default function App() {
         onUnresolved={handleUnresolved}
         translationMode={trMode}
         translationEnabled={aiEnabled}
+        translationBarOpen={trBarOpen}
         onTranslationStats={setTrStats}
         onTranslationHandle={handleTranslationHandle}
         onUnauthorized={handleUnauthorized}
@@ -867,6 +878,8 @@ export default function App() {
               stats={trStats}
               onChangeMode={handleChangeTrMode}
               onRetranslate={handleRetranslate}
+              onStartBackground={handleStartBackgroundTranslation}
+              onCancelBackground={handleCancelBackgroundTranslation}
               onClose={handleCloseTrBar}
             />
           ) : null}

@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import OpenAI from 'openai';
 import { isValidKey } from '../shared/path';
 import {
+  BACKGROUND_JOB_ACTIVE_CODE,
   hashTranslationSource,
   MAX_TRANSLATE_BATCH_CHARS,
   MAX_TRANSLATE_BATCH_ITEMS,
@@ -14,9 +15,22 @@ import {
 } from '../shared/translation';
 import { isAiConfigured, resolveChatBaseUrl } from './ai';
 import { requireOwner } from './auth';
+import {
+  clearDocTranslationJobsAndCache,
+  getActiveTranslationJob,
+  registerTranslationJobRoutes,
+} from './translation-jobs';
 
-const VALID_KINDS: ReadonlySet<string> = new Set(['heading', 'paragraph', 'list', 'quote', 'table', 'caption']);
+export const VALID_TRANSLATION_KINDS: ReadonlySet<string> = new Set([
+  'heading',
+  'paragraph',
+  'list',
+  'quote',
+  'table',
+  'caption',
+]);
 const MAX_CACHED_ROWS = 2000;
+const HASH_LOOKUP_CHUNK_SIZE = 80;
 
 const SYSTEM_PROMPT = [
   '你是技术文档英译中专家。请将输入 JSON 数组中的英文技术文档片段翻译为自然、准确、流畅的简体中文。',
@@ -26,7 +40,7 @@ const SYSTEM_PROMPT = [
   '3. 仅返回严格合法的 JSON 对象，格式为 {"translations":[{"id":"<输入id>","text":"<简体中文译文>"}]}，不要输出任何额外解释或前后缀。',
 ].join('\n');
 
-interface ValidatedItem {
+export interface ValidatedTranslationItem {
   hash: string;
   text: string;
   kind: TranslationSegmentKind;
@@ -35,10 +49,10 @@ interface ValidatedItem {
 interface ValidatedBatch {
   docPath: string;
   targetLang: 'zh';
-  items: ValidatedItem[];
+  items: ValidatedTranslationItem[];
 }
 
-function allowedOrigin(request: Request): boolean {
+export function allowedOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   return origin !== null && origin === new URL(request.url).origin;
 }
@@ -58,7 +72,7 @@ function validateBatchInput(input: unknown): { ok: true; value: ValidatedBatch }
     return { ok: false, error: `单批翻译条数需在 1–${MAX_TRANSLATE_BATCH_ITEMS} 条之间` };
   }
 
-  const deduped = new Map<string, ValidatedItem>();
+  const deduped = new Map<string, ValidatedTranslationItem>();
   let totalChars = 0;
 
   for (const raw of record.items) {
@@ -71,7 +85,10 @@ function validateBatchInput(input: unknown): { ok: true; value: ValidatedBatch }
     if (!normalized || normalized.length > MAX_TRANSLATE_ITEM_CHARS) {
       return { ok: false, error: `单段正文需在 1–${MAX_TRANSLATE_ITEM_CHARS} 字之间` };
     }
-    const kind = typeof entry.kind === 'string' && VALID_KINDS.has(entry.kind) ? (entry.kind as TranslationSegmentKind) : 'paragraph';
+    const kind =
+      typeof entry.kind === 'string' && VALID_TRANSLATION_KINDS.has(entry.kind)
+        ? (entry.kind as TranslationSegmentKind)
+        : 'paragraph';
     const hash = hashTranslationSource(normalized);
     if (deduped.has(hash)) continue;
     totalChars += normalized.length;
@@ -157,19 +174,81 @@ export function parseUpstreamTranslations(raw: string, sourceById: Map<string, s
   return result;
 }
 
-function mapUpstreamError(error: unknown): { message: string; status: number } {
+export function mapUpstreamError(error: unknown): { message: string; status: number; retryable: boolean } {
+  if (error instanceof OpenAI.APIConnectionTimeoutError) {
+    return { message: 'AI 翻译请求超时，请稍后重试', status: 502, retryable: true };
+  }
+  if (error instanceof OpenAI.APIUserAbortError) {
+    const causeName = (error as { cause?: { name?: string } | null }).cause?.name;
+    if (causeName === 'TimeoutError') {
+      return { message: 'AI 翻译请求超时，请稍后重试', status: 502, retryable: true };
+    }
+    return { message: '翻译已取消', status: 499, retryable: false };
+  }
   if (error instanceof OpenAI.APIError) {
     const status = error.status;
-    if (status === undefined || status === null) return { message: '无法连接 AI 翻译服务', status: 502 };
-    if (status === 401 || status === 403) {
-      return { message: 'AI 服务鉴权失败，请检查 Worker Secret AI_API_KEY', status: 502 };
+    if (status === undefined || status === null) {
+      return { message: '无法连接 AI 翻译服务', status: 502, retryable: true };
     }
-    if (status === 429) return { message: 'AI 翻译请求过于频繁，请稍后重试', status: 502 };
-    return { message: `AI 翻译服务返回错误（${status}）`, status: 502 };
+    if (status === 401 || status === 403) {
+      return { message: 'AI 服务鉴权失败，请检查 Worker Secret AI_API_KEY', status: 502, retryable: false };
+    }
+    if (status === 400 || status === 404 || status === 422) {
+      return { message: `AI 翻译服务返回错误（${status}）`, status: 502, retryable: false };
+    }
+    if (status === 429) {
+      return { message: 'AI 翻译请求过于频繁，请稍后重试', status: 502, retryable: true };
+    }
+    return { message: `AI 翻译服务返回错误（${status}）`, status: 502, retryable: status === 408 || status >= 500 };
   }
   const name = (error as { name?: string } | null)?.name;
-  if (name === 'AbortError' || name === 'APIUserAbortError') return { message: '翻译已取消', status: 499 };
-  return { message: '无法连接 AI 翻译服务', status: 502 };
+  if (name === 'TimeoutError') return { message: 'AI 翻译请求超时，请稍后重试', status: 502, retryable: true };
+  if (name === 'AbortError' || name === 'APIUserAbortError') {
+    return { message: '翻译已取消', status: 499, retryable: false };
+  }
+  return { message: '无法连接 AI 翻译服务', status: 502, retryable: true };
+}
+
+export async function callUpstreamTranslate(
+  env: Env,
+  missing: ValidatedTranslationItem[],
+  signal?: AbortSignal,
+): Promise<
+  | { ok: true; translated: Map<string, string> }
+  | { ok: false; message: string; status: number; retryable: boolean }
+> {
+  const client = new OpenAI({
+    apiKey: env.AI_API_KEY ?? '',
+    baseURL: resolveChatBaseUrl(env.AI_BASE_URL ?? ''),
+    maxRetries: 0,
+  });
+
+  let rawContent = '';
+  try {
+    const completion = await client.chat.completions.create(
+      {
+        model: env.AI_MODEL ?? '',
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              items: missing.map((item) => ({ id: item.hash, kind: item.kind, text: item.text })),
+            }),
+          },
+        ],
+      },
+      signal ? { signal } : undefined,
+    );
+    rawContent = completion.choices?.[0]?.message?.content ?? '';
+  } catch (error: unknown) {
+    const mapped = mapUpstreamError(error);
+    return { ok: false, ...mapped };
+  }
+
+  const sourceById = new Map(missing.map((item) => [item.hash, item.text]));
+  return { ok: true, translated: parseUpstreamTranslations(rawContent, sourceById) };
 }
 
 async function listDocTranslations(db: D1Database, docPath: string, targetLang: string): Promise<Record<string, string>> {
@@ -186,7 +265,7 @@ async function listDocTranslations(db: D1Database, docPath: string, targetLang: 
   return items;
 }
 
-async function findCachedHashes(
+export async function findCachedHashes(
   db: D1Database,
   docPath: string,
   targetLang: string,
@@ -194,20 +273,24 @@ async function findCachedHashes(
 ): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   if (hashes.length === 0) return found;
-  const placeholders = hashes.map(() => '?').join(', ');
-  const res = await db
-    .prepare(
-      `SELECT content_hash, translated FROM translations WHERE doc_path = ? AND target_lang = ? AND prompt_version = ? AND content_hash IN (${placeholders})`,
-    )
-    .bind(docPath, targetLang, TRANSLATION_PROMPT_VERSION, ...hashes)
-    .all<{ content_hash: string; translated: string }>();
-  for (const row of res.results ?? []) {
-    found.set(row.content_hash, row.translated);
+  const unique = Array.from(new Set(hashes));
+  for (let start = 0; start < unique.length; start += HASH_LOOKUP_CHUNK_SIZE) {
+    const chunk = unique.slice(start, start + HASH_LOOKUP_CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const res = await db
+      .prepare(
+        `SELECT content_hash, translated FROM translations WHERE doc_path = ? AND target_lang = ? AND prompt_version = ? AND content_hash IN (${placeholders})`,
+      )
+      .bind(docPath, targetLang, TRANSLATION_PROMPT_VERSION, ...chunk)
+      .all<{ content_hash: string; translated: string }>();
+    for (const row of res.results ?? []) {
+      found.set(row.content_hash, row.translated);
+    }
   }
   return found;
 }
 
-async function upsertTranslations(
+export async function upsertTranslations(
   db: D1Database,
   docPath: string,
   targetLang: string,
@@ -215,16 +298,24 @@ async function upsertTranslations(
   entries: Map<string, string>,
   now: number,
 ): Promise<void> {
+  if (entries.size === 0) return;
+  const statements: D1PreparedStatement[] = [];
   for (const [hash, translated] of entries) {
-    await db
-      .prepare(
-        `INSERT INTO translations (doc_path, content_hash, target_lang, prompt_version, translated, model, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(doc_path, content_hash, target_lang, prompt_version)
-         DO UPDATE SET translated = excluded.translated, model = excluded.model, updated_at = excluded.updated_at`,
-      )
-      .bind(docPath, hash, targetLang, TRANSLATION_PROMPT_VERSION, translated, model, now, now)
-      .run();
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO translations (doc_path, content_hash, target_lang, prompt_version, translated, model, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(doc_path, content_hash, target_lang, prompt_version)
+           DO UPDATE SET translated = excluded.translated, model = excluded.model, updated_at = excluded.updated_at`,
+        )
+        .bind(docPath, hash, targetLang, TRANSLATION_PROMPT_VERSION, translated, model, now, now),
+    );
+  }
+  if (typeof db.batch === 'function') {
+    await db.batch(statements);
+  } else {
+    for (const stmt of statements) await stmt.run();
   }
 }
 
@@ -262,7 +353,7 @@ export function registerTranslationRoutes(app: Hono<{ Bindings: Env }>): void {
 
     const translations: Record<string, string> = {};
     const cached: string[] = [];
-    const missing: ValidatedItem[] = [];
+    const missing: ValidatedTranslationItem[] = [];
 
     for (const item of items) {
       const hit = existing.get(item.hash);
@@ -279,38 +370,20 @@ export function registerTranslationRoutes(app: Hono<{ Bindings: Env }>): void {
       return c.json(response);
     }
 
-    const client = new OpenAI({
-      apiKey: c.env.AI_API_KEY ?? '',
-      baseURL: resolveChatBaseUrl(c.env.AI_BASE_URL ?? ''),
-      maxRetries: 0,
-    });
-
-    let rawContent = '';
-    try {
-      const completion = await client.chat.completions.create(
-        {
-          model: c.env.AI_MODEL ?? '',
-          temperature: 0.2,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            {
-              role: 'user',
-              content: JSON.stringify({
-                items: missing.map((item) => ({ id: item.hash, kind: item.kind, text: item.text })),
-              }),
-            },
-          ],
-        },
-        { signal: c.req.raw.signal },
+    const activeJob = await getActiveTranslationJob(c.env.DB, docPath, targetLang);
+    if (activeJob) {
+      return c.json(
+        { error: '后台全篇翻译正在进行中', code: BACKGROUND_JOB_ACTIVE_CODE, job: activeJob },
+        409,
       );
-      rawContent = completion.choices?.[0]?.message?.content ?? '';
-    } catch (error: unknown) {
-      const mapped = mapUpstreamError(error);
-      return c.json({ error: mapped.message }, mapped.status as 502);
     }
 
-    const sourceById = new Map(missing.map((item) => [item.hash, item.text]));
-    const fresh = parseUpstreamTranslations(rawContent, sourceById);
+    const upstream = await callUpstreamTranslate(c.env, missing, c.req.raw.signal);
+    if (!upstream.ok) {
+      return c.json({ error: upstream.message }, upstream.status as 502);
+    }
+
+    const fresh = upstream.translated;
     if (fresh.size > 0) {
       await upsertTranslations(c.env.DB, docPath, targetLang, c.env.AI_MODEL ?? '', fresh, Date.now());
     }
@@ -332,9 +405,9 @@ export function registerTranslationRoutes(app: Hono<{ Bindings: Env }>): void {
     if (!isValidKey(docPath)) return c.json({ error: '非法文件路径' }, 400);
     const lang = c.req.query('lang') ?? TRANSLATION_TARGET_LANG;
     if (lang !== TRANSLATION_TARGET_LANG) return c.json({ error: '当前仅支持英译中（zh）' }, 400);
-    await c.env.DB.prepare('DELETE FROM translations WHERE doc_path = ? AND target_lang = ?')
-      .bind(docPath, lang)
-      .run();
+    await clearDocTranslationJobsAndCache(c.env.DB, docPath, lang);
     return c.json({ ok: true });
   });
+
+  registerTranslationJobRoutes(app);
 }

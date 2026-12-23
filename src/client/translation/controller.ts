@@ -2,13 +2,18 @@ import {
   CLIENT_BATCH_MAX_CHARS,
   CLIENT_BATCH_MAX_ITEMS,
   MAX_TRANSLATE_ITEM_CHARS,
+  MAX_TRANSLATION_JOB_BODY_BYTES,
+  MAX_TRANSLATION_JOB_ITEMS,
   TRANSLATION_TARGET_LANG,
+  type TranslateBatchItemInput,
   type TranslateBatchRequest,
   type TranslateBatchResponse,
+  type TranslationJobSummary,
   type TranslationMode,
   type TranslationsGetResponse,
 } from '../../shared/translation';
 import { ApiRequestError } from '../api';
+import { BackgroundJobActiveError } from '../translationApi';
 import {
   renderSegmentTranslation,
   setTranslationDisplayMode,
@@ -32,6 +37,9 @@ export interface TranslationStats {
   busy: boolean;
   cacheLoaded: boolean;
   error: string | null;
+  backgroundJob?: TranslationJobSummary | null;
+  jobSubmitting?: boolean;
+  jobNotice?: string | null;
 }
 
 export interface TranslationControllerOptions {
@@ -39,9 +47,12 @@ export interface TranslationControllerOptions {
   container: HTMLElement;
   segments: TranslatableSegment[];
   api: TranslationApiClient;
+  initialJobCheckPending?: boolean;
   getViewportSegments?: () => { visible: string[]; prefetch: string[] };
   onStatsChange?: (stats: TranslationStats) => void;
   onUnauthorized?: () => void;
+  onBackgroundJobDetected?: (job: TranslationJobSummary) => void;
+  onForegroundProgress?: () => void;
 }
 
 function isAbortError(error: unknown): boolean {
@@ -59,6 +70,8 @@ export class TranslationQueueController {
   private readonly getViewportSegments?: () => { visible: string[]; prefetch: string[] };
   private readonly onStatsChange?: (stats: TranslationStats) => void;
   private readonly onUnauthorized?: () => void;
+  private readonly onBackgroundJobDetected?: (job: TranslationJobSummary) => void;
+  private readonly onForegroundProgress?: () => void;
 
   private mode: TranslationMode = 'original';
   private cacheLoaded = false;
@@ -69,6 +82,9 @@ export class TranslationQueueController {
   private readonly lastSeenTier = new Map<string, QueuePriorityTier>();
 
   private inFlight: AbortController | null = null;
+  private inFlightKind: 'cache' | 'delete' | 'batch' | null = null;
+  private backgroundActive = false;
+  private initialJobCheckPending = false;
   private pumpScheduled = false;
   private disposed = false;
   private generation = 0;
@@ -80,9 +96,12 @@ export class TranslationQueueController {
     this.container = options.container;
     this.segments = options.segments;
     this.api = options.api;
+    this.initialJobCheckPending = Boolean(options.initialJobCheckPending);
     this.getViewportSegments = options.getViewportSegments;
     this.onStatsChange = options.onStatsChange;
     this.onUnauthorized = options.onUnauthorized;
+    this.onBackgroundJobDetected = options.onBackgroundJobDetected;
+    this.onForegroundProgress = options.onForegroundProgress;
 
     options.segments.forEach((seg, index) => {
       this.segmentById.set(seg.id, seg);
@@ -145,6 +164,7 @@ export class TranslationQueueController {
     if (this.inFlight) {
       this.inFlight.abort();
       this.inFlight = null;
+      this.inFlightKind = null;
     }
     for (const seg of this.segments) {
       if (this.states.get(seg.id)?.status === 'loading') {
@@ -152,6 +172,118 @@ export class TranslationQueueController {
       }
     }
     this.pendingTier.clear();
+  }
+
+  private abortInFlightBatchOnly(): void {
+    if (this.inFlight && this.inFlightKind === 'batch') {
+      this.inFlight.abort();
+      this.inFlight = null;
+      this.inFlightKind = null;
+    }
+    for (const seg of this.segments) {
+      if (this.states.get(seg.id)?.status === 'loading') {
+        this.applySegmentState(seg, { status: 'idle' });
+      }
+    }
+    this.pendingTier.clear();
+  }
+
+  setInitialJobCheckPending(pending: boolean): void {
+    if (this.disposed) return;
+    this.initialJobCheckPending = pending;
+    if (!pending && !this.backgroundActive && this.mode !== 'original' && this.cacheLoaded) {
+      this.enqueueLiveViewport();
+      this.schedulePump();
+    }
+    this.emitStats();
+  }
+
+  setBackgroundActive(active: boolean, options: { resumeForeground?: boolean } = {}): void {
+    if (this.disposed) return;
+    this.backgroundActive = active;
+    if (active) {
+      this.abortInFlightBatchOnly();
+      this.emitStats();
+      return;
+    }
+    if (options.resumeForeground && !this.initialJobCheckPending && this.mode !== 'original' && this.cacheLoaded) {
+      this.enqueueLiveViewport();
+      this.schedulePump();
+    }
+    this.emitStats();
+  }
+
+  mergeTranslations(items: Record<string, string>): void {
+    if (this.disposed) return;
+    this.cacheLoaded = true;
+    for (const [hash, translated] of Object.entries(items ?? {})) {
+      const matching = this.segmentsByHash.get(hash);
+      if (!matching) continue;
+      for (const seg of matching) {
+        if ((this.states.get(seg.id)?.status ?? 'idle') === 'done') continue;
+        this.applySegmentState(seg, { status: 'done', translated });
+        this.pendingTier.delete(seg.id);
+      }
+    }
+    this.emitStats();
+  }
+
+  collectBackgroundItems(
+    maxItems = MAX_TRANSLATION_JOB_ITEMS,
+    maxBytes = MAX_TRANSLATION_JOB_BODY_BYTES - 8192,
+  ): {
+    items: TranslateBatchItemInput[];
+    truncated: boolean;
+    totalMissing: number;
+  } {
+    const snap = this.getViewportSegments ? this.getViewportSegments() : { visible: [], prefetch: [] };
+    const visibleSet = new Set(snap.visible);
+    let pivot = 0;
+    if (visibleSet.size > 0) {
+      let minOrder = Number.POSITIVE_INFINITY;
+      for (const id of visibleSet) {
+        const order = this.segmentOrder.get(id);
+        if (order !== undefined && order < minOrder) minOrder = order;
+      }
+      if (Number.isFinite(minOrder)) pivot = minOrder;
+    }
+
+    const candidates = this.segments
+      .map((seg, order) => {
+        const bucket = visibleSet.has(seg.id) ? 0 : order >= pivot ? 1 : 2;
+        return { seg, order, bucket };
+      })
+      .filter(({ seg }) => {
+        const status = this.states.get(seg.id)?.status ?? 'idle';
+        return status !== 'done' && seg.sourceText.length > 0 && seg.sourceText.length <= MAX_TRANSLATE_ITEM_CHARS;
+      });
+
+    candidates.sort((a, b) => (a.bucket !== b.bucket ? a.bucket - b.bucket : a.order - b.order));
+
+    const seenHashes = new Set<string>();
+    const deduped: TranslateBatchItemInput[] = [];
+    for (const { seg } of candidates) {
+      if (seenHashes.has(seg.hash)) continue;
+      seenHashes.add(seg.hash);
+      deduped.push({ hash: seg.hash, text: seg.sourceText, kind: seg.kind });
+    }
+
+    const encoder = new TextEncoder();
+    const selected: TranslateBatchItemInput[] = [];
+    let usedBytes = 0;
+    for (const item of deduped) {
+      if (selected.length >= maxItems) break;
+      const entryBytes = encoder.encode(JSON.stringify(item)).byteLength + 1;
+      if (selected.length > 0 && usedBytes + entryBytes > maxBytes) break;
+      selected.push(item);
+      usedBytes += entryBytes;
+    }
+
+    return {
+      items: selected,
+      truncated: selected.length < deduped.length,
+      totalMissing: deduped.length,
+    };
   }
 
   private enqueueLiveViewport(): void {
@@ -180,6 +312,7 @@ export class TranslationQueueController {
     const gen = this.generation;
     const ac = new AbortController();
     this.inFlight = ac;
+    this.inFlightKind = 'cache';
     this.lastError = null;
     this.emitStats();
 
@@ -206,7 +339,10 @@ export class TranslationQueueController {
         // Cache read failure shouldn't block live translation; proceed cleanly.
         this.cacheLoaded = true;
       } finally {
-        if (this.inFlight === ac) this.inFlight = null;
+        if (this.inFlight === ac) {
+          this.inFlight = null;
+          this.inFlightKind = null;
+        }
         if (this.cachePromise === promise) this.cachePromise = null;
         this.emitStats();
       }
@@ -228,6 +364,12 @@ export class TranslationQueueController {
     }
 
     setTranslationDisplayMode(this.container, this.segments, nextMode);
+    for (const seg of this.segments) {
+      const state = this.states.get(seg.id);
+      if (state?.status === 'done' && seg.hostEl.childNodes.length === 0) {
+        renderSegmentTranslation(seg, state, nextMode, (s) => this.retrySegment(s));
+      }
+    }
     if (this.deletePromise) {
       await this.deletePromise;
       if (this.disposed || this.mode === 'original') return;
@@ -263,8 +405,9 @@ export class TranslationQueueController {
   }
 
   retrySegment(segment: TranslatableSegment): void {
-    if (this.disposed || this.mode === 'original') return;
+    if (this.disposed || this.mode === 'original' || this.backgroundActive) return;
     this.lastError = null;
+    this.onForegroundProgress?.();
     this.applySegmentState(segment, { status: 'idle' });
     this.pendingTier.set(segment.id, 'visible');
     this.schedulePump();
@@ -280,6 +423,7 @@ export class TranslationQueueController {
     const gen = this.generation;
     const ac = new AbortController();
     this.inFlight = ac;
+    this.inFlightKind = 'delete';
 
     let delPromise: Promise<void> | null = null;
     delPromise = (async () => {
@@ -294,7 +438,10 @@ export class TranslationQueueController {
         this.lastError = error instanceof Error ? error.message : '清空缓存失败';
         return;
       } finally {
-        if (this.inFlight === ac) this.inFlight = null;
+        if (this.inFlight === ac) {
+          this.inFlight = null;
+          this.inFlightKind = null;
+        }
         if (this.deletePromise === delPromise) this.deletePromise = null;
       }
 
@@ -317,7 +464,15 @@ export class TranslationQueueController {
   }
 
   private schedulePump(): void {
-    if (this.pumpScheduled || this.disposed || this.mode === 'original') return;
+    if (
+      this.pumpScheduled ||
+      this.disposed ||
+      this.mode === 'original' ||
+      this.backgroundActive ||
+      this.initialJobCheckPending
+    ) {
+      return;
+    }
     this.pumpScheduled = true;
     queueMicrotask(() => {
       this.pumpScheduled = false;
@@ -363,7 +518,17 @@ export class TranslationQueueController {
   }
 
   private async pump(): Promise<void> {
-    if (this.disposed || this.mode === 'original' || this.inFlight || this.cachePromise || this.deletePromise) return;
+    if (
+      this.disposed ||
+      this.mode === 'original' ||
+      this.backgroundActive ||
+      this.initialJobCheckPending ||
+      this.inFlight ||
+      this.cachePromise ||
+      this.deletePromise
+    ) {
+      return;
+    }
     if (this.pendingTier.size === 0) {
       this.emitStats();
       return;
@@ -378,6 +543,7 @@ export class TranslationQueueController {
     const gen = this.generation;
     const ac = new AbortController();
     this.inFlight = ac;
+    this.inFlightKind = 'batch';
     this.lastError = null;
 
     // Mark every segment sharing a hash in this batch as loading.
@@ -405,16 +571,30 @@ export class TranslationQueueController {
 
       if (this.disposed || this.generation !== gen) return;
 
+      let anySucceeded = false;
       for (const seg of affectedSegments) {
         const translated = res.translations?.[seg.hash];
         if (translated) {
+          anySucceeded = true;
           this.applySegmentState(seg, { status: 'done', translated });
         } else {
           this.applySegmentState(seg, { status: 'error', error: '该段翻译失败' });
         }
       }
+      if (anySucceeded) this.onForegroundProgress?.();
     } catch (error: unknown) {
       if (this.disposed || isAbortError(error) || this.generation !== gen) return;
+      if (error instanceof BackgroundJobActiveError) {
+        for (const seg of affectedSegments) {
+          if (this.states.get(seg.id)?.status === 'loading') {
+            this.applySegmentState(seg, { status: 'idle' });
+          }
+        }
+        this.backgroundActive = true;
+        this.pendingTier.clear();
+        this.onBackgroundJobDetected?.(error.job);
+        return;
+      }
       if (error instanceof ApiRequestError && error.status === 401) {
         for (const seg of affectedSegments) this.applySegmentState(seg, { status: 'idle' });
         this.onUnauthorized?.();
@@ -426,9 +606,18 @@ export class TranslationQueueController {
         this.applySegmentState(seg, { status: 'error', error: message });
       }
     } finally {
-      if (this.inFlight === ac) this.inFlight = null;
+      if (this.inFlight === ac) {
+        this.inFlight = null;
+        this.inFlightKind = null;
+      }
       this.emitStats();
-      if (!this.disposed && (this.mode as TranslationMode) !== 'original' && this.pendingTier.size > 0) {
+      if (
+        !this.disposed &&
+        (this.mode as TranslationMode) !== 'original' &&
+        !this.backgroundActive &&
+        !this.initialJobCheckPending &&
+        this.pendingTier.size > 0
+      ) {
         this.schedulePump();
       }
     }

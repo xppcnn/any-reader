@@ -27,6 +27,12 @@ import { createQaHistory, deleteQaHistory, listQaHistory, parseQaLimit, validate
 import { isValidKey, isValidPrefix } from '../shared/path';
 import { processClip, registerClipRoutes, sweepClips, type ClipJob } from './clips';
 import { registerTranslationRoutes } from './translations';
+import {
+  processTranslationJob,
+  sweepTranslationJobs,
+  TRANSLATIONS_QUEUE_NAME,
+  type TranslationQueueMessage,
+} from './translation-jobs';
 import './env';
 
 export const app = new Hono<{ Bindings: Env }>();
@@ -251,6 +257,19 @@ app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404));
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    if (batch.queue === TRANSLATIONS_QUEUE_NAME) {
+      for (const message of batch.messages) {
+        try {
+          const result = await processTranslationJob(env, message.body as TranslationQueueMessage);
+          if (result.retryDelaySeconds !== null) {
+            message.retry({ delaySeconds: result.retryDelaySeconds });
+          }
+        } catch {
+          message.retry();
+        }
+      }
+      return;
+    }
     for (const message of batch.messages) {
       const body = message.body as ClipJob;
       try { await processClip(env, body); }
@@ -258,6 +277,6 @@ export default {
     }
   },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(sweepClips(env));
+    ctx.waitUntil(Promise.allSettled([sweepClips(env), sweepTranslationJobs(env)]));
   },
 } satisfies ExportedHandler<Env>;

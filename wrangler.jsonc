@@ -27,8 +27,14 @@
     "CLIP_ALLOWED_HOSTS": "*"
   },
   "queues": {
-    "producers": [{ "binding": "CLIPS_QUEUE", "queue": "any-reader-clips" }],
-    "consumers": [{ "queue": "any-reader-clips", "max_batch_size": 1, "max_batch_timeout": 5, "max_retries": 3 }]
+    "producers": [
+      { "binding": "CLIPS_QUEUE", "queue": "any-reader-clips" },
+      { "binding": "TRANSLATIONS_QUEUE", "queue": "any-reader-translations" }
+    ],
+    "consumers": [
+      { "queue": "any-reader-clips", "max_batch_size": 1, "max_batch_timeout": 5, "max_retries": 3 },
+      { "queue": "any-reader-translations", "max_batch_size": 1, "max_batch_timeout": 5, "max_retries": 3 }
+    ]
   },
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": {

@@ -10,6 +10,46 @@ export const MAX_TRANSLATE_ITEM_CHARS = 3000;
 export const MAX_TRANSLATE_BATCH_CHARS = 6000;
 export const CLIENT_BATCH_MAX_ITEMS = 6;
 export const CLIENT_BATCH_MAX_CHARS = 2400;
+export const MAX_TRANSLATION_JOB_ITEMS = 300;
+export const MAX_TRANSLATION_JOB_BODY_BYTES = 512 * 1024;
+export const JOB_BATCH_MAX_ITEMS = 6;
+export const JOB_BATCH_MAX_CHARS = 2400;
+export const BACKGROUND_JOB_ACTIVE_CODE = 'BACKGROUND_JOB_ACTIVE';
+
+export type TranslationJobStatus = 'queued' | 'running' | 'done' | 'partial' | 'failed' | 'cancelled';
+
+export interface TranslationJobSummary {
+  id: string;
+  docPath: string;
+  targetLang: TranslationTargetLang;
+  status: TranslationJobStatus;
+  totalCount: number;
+  doneCount: number;
+  failedCount: number;
+  error: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CreateTranslationJobRequest {
+  docPath: string;
+  targetLang: TranslationTargetLang;
+  items: TranslateBatchItemInput[];
+}
+
+export interface CreateTranslationJobResponse {
+  job: TranslationJobSummary | null;
+  created: boolean;
+  alreadyCached: boolean;
+}
+
+export interface TranslationJobGetResponse {
+  job: TranslationJobSummary | null;
+}
+
+export function isActiveTranslationJobStatus(status: TranslationJobStatus | undefined | null): boolean {
+  return status === 'queued' || status === 'running';
+}
 
 export interface TranslateBatchItemInput {
   hash?: string;

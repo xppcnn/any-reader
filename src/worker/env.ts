@@ -8,6 +8,7 @@ declare global {
     AI_API_KEY?: string;
     DB: D1Database;
     CLIPS_QUEUE?: Queue<import('./clips').ClipJob>;
+    TRANSLATIONS_QUEUE?: Queue<import('./translation-jobs').TranslationQueueMessage>;
     CLIP_ALLOWED_HOSTS?: string;
   }
 }

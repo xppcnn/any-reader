@@ -14,6 +14,8 @@ import { renderMermaidBlocks } from './mermaid';
 
 export interface MdTranslationHandle {
   retranslate: () => Promise<void>;
+  startBackground: () => Promise<void>;
+  cancelBackground: () => Promise<void>;
 }
 
 export interface MdViewerProps {
@@ -28,6 +30,7 @@ export interface MdViewerProps {
   onUnresolved?: (ids: Set<string>) => void;
   translationMode?: TranslationMode;
   translationEnabled?: boolean;
+  translationBarOpen?: boolean;
   onTranslationStats?: (stats: TranslationStats) => void;
   onTranslationHandle?: (handle: MdTranslationHandle | null) => void;
   onUnauthorized?: () => void;
@@ -59,6 +62,7 @@ export function MdViewer({
   onUnresolved,
   translationMode = 'original',
   translationEnabled = false,
+  translationBarOpen = false,
   onTranslationStats,
   onTranslationHandle,
   onUnauthorized,
@@ -67,12 +71,13 @@ export function MdViewer({
   const onUnresolvedRef = useRef(onUnresolved);
   onUnresolvedRef.current = onUnresolved;
 
-  const { retranslate } = useBilingualTranslation({
+  const { retranslate, startBackground, cancelBackground } = useBilingualTranslation({
     docPath,
     renderedHtml: rendered.html,
     contentRef,
     mode: translationMode,
     enabled: translationEnabled,
+    barOpen: translationBarOpen,
     onStatsChange: onTranslationStats,
     onUnauthorized,
   });
@@ -82,9 +87,9 @@ export function MdViewer({
       onTranslationHandle?.(null);
       return;
     }
-    onTranslationHandle?.({ retranslate });
+    onTranslationHandle?.({ retranslate, startBackground, cancelBackground });
     return () => onTranslationHandle?.(null);
-  }, [translationEnabled, retranslate, onTranslationHandle]);
+  }, [translationEnabled, retranslate, startBackground, cancelBackground, onTranslationHandle]);
 
   useEffect(() => {
     const container = contentRef.current;

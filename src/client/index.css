@@ -4340,8 +4340,42 @@ mark.reader-highlight.is-flash {
 .tr-bar-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex: none;
+}
+.tr-bar-bg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-elevated, var(--color-surface));
+  color: var(--color-text-secondary);
+  font: 500 12px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.tr-bar-bg-btn:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.tr-bar-bg-btn.is-active {
+  border-color: color-mix(in srgb, var(--color-danger) 42%, var(--color-border));
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 8%, transparent);
+}
+.tr-bar-bg-btn.is-active:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+}
+.tr-bar-bg-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .tr-bar-btn {
   width: 28px;
@@ -4512,6 +4546,10 @@ mark.reader-highlight.is-flash {
   }
   .tr-bar-status {
     font-size: 12px;
+  }
+  .tr-bar-bg-btn {
+    padding: 0 7px;
+    font-size: 11.5px;
   }
 }
 

@@ -121,4 +121,144 @@ describe('TranslationBar & TopBar translate controls', () => {
     expect(status?.textContent).toBe('清空缓存失败');
     expect(status?.classList.contains('is-warn')).toBe(true);
   });
+
+  it('renders background translation start/cancel controls, disables retranslate while active, and shows failed status', () => {
+    const onStartBackground = vi.fn();
+    const onCancelBackground = vi.fn();
+
+    // Idle with remaining segments -> shows 后台全篇 button
+    const idleHost = mount(
+      createElement(TranslationBar, {
+        mode: 'bilingual',
+        stats: { total: 10, done: 3, loading: 0, failed: 0, busy: false, cacheLoaded: true, error: null },
+        onChangeMode: vi.fn(),
+        onRetranslate: vi.fn(),
+        onStartBackground,
+        onCancelBackground,
+        onClose: vi.fn(),
+      }),
+    );
+    const startBtn = idleHost.querySelector<HTMLButtonElement>('button[aria-label="后台翻全篇"]');
+    expect(startBtn).not.toBeNull();
+    expect(startBtn?.textContent).toContain('后台全篇');
+    act(() => startBtn!.click());
+    expect(onStartBackground).toHaveBeenCalledTimes(1);
+
+    // Active running job -> shows 取消后台, progress text, and disables 重新翻译
+    act(() => {
+      root!.render(
+        createElement(TranslationBar, {
+          mode: 'bilingual',
+          stats: {
+            total: 10,
+            done: 4,
+            loading: 0,
+            failed: 0,
+            busy: false,
+            cacheLoaded: true,
+            error: null,
+            backgroundJob: {
+              id: 'job-1',
+              docPath: 'a.md',
+              targetLang: 'zh',
+              status: 'running',
+              totalCount: 7,
+              doneCount: 1,
+              failedCount: 0,
+              error: '',
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          },
+          onChangeMode: vi.fn(),
+          onRetranslate: vi.fn(),
+          onStartBackground,
+          onCancelBackground,
+          onClose: vi.fn(),
+        }),
+      );
+    });
+    expect(idleHost.querySelector('.tr-bar-status')?.textContent).toBe('后台翻译中 4/10');
+    expect(idleHost.querySelector<HTMLButtonElement>('button[aria-label="重新翻译本篇"]')?.disabled).toBe(true);
+    const cancelBtn = idleHost.querySelector<HTMLButtonElement>('button[aria-label="取消后台翻译"]');
+    expect(cancelBtn).not.toBeNull();
+    act(() => cancelBtn!.click());
+    expect(onCancelBackground).toHaveBeenCalledTimes(1);
+
+    // Failed job with remaining segments -> shows warn status and restores 后台全篇 button
+    act(() => {
+      root!.render(
+        createElement(TranslationBar, {
+          mode: 'bilingual',
+          stats: {
+            total: 10,
+            done: 4,
+            loading: 0,
+            failed: 0,
+            busy: false,
+            cacheLoaded: true,
+            error: null,
+            backgroundJob: {
+              id: 'job-1',
+              docPath: 'a.md',
+              targetLang: 'zh',
+              status: 'failed',
+              totalCount: 7,
+              doneCount: 1,
+              failedCount: 0,
+              error: 'AI 翻译请求过于频繁，请稍后重试',
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          },
+          onChangeMode: vi.fn(),
+          onRetranslate: vi.fn(),
+          onStartBackground,
+          onCancelBackground,
+          onClose: vi.fn(),
+        }),
+      );
+    });
+    const warnStatus = idleHost.querySelector('.tr-bar-status');
+    expect(warnStatus?.textContent).toContain('后台中断');
+    expect(warnStatus?.classList.contains('is-warn')).toBe(true);
+    expect(idleHost.querySelector('button[aria-label="后台翻全篇"]')).not.toBeNull();
+
+    // 100% done -> hides 后台全篇 button even if a historical failed job existed
+    act(() => {
+      root!.render(
+        createElement(TranslationBar, {
+          mode: 'bilingual',
+          stats: {
+            total: 10,
+            done: 10,
+            loading: 0,
+            failed: 0,
+            busy: false,
+            cacheLoaded: true,
+            error: null,
+            backgroundJob: {
+              id: 'job-1',
+              docPath: 'a.md',
+              targetLang: 'zh',
+              status: 'failed',
+              totalCount: 7,
+              doneCount: 1,
+              failedCount: 0,
+              error: 'old error',
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          },
+          onChangeMode: vi.fn(),
+          onRetranslate: vi.fn(),
+          onStartBackground,
+          onCancelBackground,
+          onClose: vi.fn(),
+        }),
+      );
+    });
+    expect(idleHost.querySelector('.tr-bar-status')?.textContent).toBe('已译 10 段');
+    expect(idleHost.querySelector('button[aria-label="后台翻全篇"]')).toBeNull();
+  });
 });
