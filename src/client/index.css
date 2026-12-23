@@ -2008,6 +2008,44 @@ input {
   color: #e0b76a;
 }
 
+.clip-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.clip-tr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 500 11.5px/1.4 var(--font-ui);
+  white-space: nowrap;
+}
+.clip-tr-badge.is-running {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.clip-tr-badge.is-done {
+  background: rgba(46, 125, 82, 0.1);
+  color: #2c6e49;
+}
+.clip-tr-badge.is-warn {
+  background: rgba(180, 110, 20, 0.12);
+  color: #965b12;
+}
+[data-appearance='dark'] .clip-tr-badge.is-done {
+  background: rgba(94, 189, 134, 0.16);
+  color: #84d6a5;
+}
+[data-appearance='dark'] .clip-tr-badge.is-warn {
+  background: rgba(224, 183, 106, 0.16);
+  color: #e0b76a;
+}
+
 .clip-card-actions {
   display: flex;
   align-items: center;
@@ -2027,14 +2065,39 @@ input {
   border-color: transparent;
   color: var(--color-accent);
 }
-.clip-btn-archive {
+.clip-card-tail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
+}
+.clip-btn-muted {
   border-color: transparent;
   color: var(--color-text-muted);
 }
-.clip-btn-archive:hover {
+.clip-btn-muted:hover {
   border-color: var(--color-border);
   color: var(--color-text);
+}
+.clip-btn-delete:hover {
+  color: var(--color-danger);
+  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
+}
+.clip-btn-danger {
+  border-color: color-mix(in srgb, var(--color-danger) 42%, var(--color-border));
+  color: var(--color-danger);
+}
+.clip-btn-danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+}
+.clip-btn-danger-solid {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: #fff;
+}
+.clip-btn-danger-solid:hover:not(:disabled) {
+  filter: brightness(0.94);
 }
 
 .clip-manual {

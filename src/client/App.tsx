@@ -695,7 +695,16 @@ export default function App() {
         </div>
         {clipsOpen ? (
           <Suspense fallback={null}>
-            <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} />
+            <ClipPanel
+              urls={initialClipUrls}
+              aiEnabled={aiEnabled}
+              onOpenFile={(path) => {
+                setClipsOpen(false);
+                openDoc(path);
+              }}
+              onClose={() => setClipsOpen(false)}
+              onUnauthorized={handleUnauthorized}
+            />
           </Suspense>
         ) : null}
         {settingsPanel}
@@ -1091,7 +1100,19 @@ export default function App() {
       <MobileRadialMenu items={radialItems} hidden={radialHidden} />
       {clipsOpen ? (
         <Suspense fallback={null}>
-          <ClipPanel urls={initialClipUrls} onOpenFile={(path) => { setClipsOpen(false); openDoc(path); }} onClose={() => setClipsOpen(false)} onUnauthorized={handleUnauthorized} />
+          <ClipPanel
+            urls={initialClipUrls}
+            aiEnabled={aiEnabled}
+            onOpenFile={(path) => {
+              setClipsOpen(false);
+              openDoc(path);
+            }}
+            onDeletedFile={(path) => {
+              if (path && path === docPath) openShelf();
+            }}
+            onClose={() => setClipsOpen(false)}
+            onUnauthorized={handleUnauthorized}
+          />
         </Suspense>
       ) : null}
       {settingsPanel}

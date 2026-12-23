@@ -1,3 +1,5 @@
+import type { TranslationJobStatus } from './translation';
+
 export type ClipStatus = 'queued' | 'processing' | 'ready' | 'partial' | 'failed';
 export type ClipSourceKind = 'x' | 'wechat' | 'web';
 
@@ -6,6 +8,16 @@ export interface ClipImage {
   ref: string;
   status: 'linked' | 'pending' | 'saved' | 'failed';
   key: string;
+  error: string;
+}
+
+export interface ClipTranslationState {
+  cachedCount: number;
+  jobId: string | null;
+  jobStatus: TranslationJobStatus | null;
+  doneCount: number;
+  totalCount: number;
+  failedCount: number;
   error: string;
 }
 
@@ -21,6 +33,7 @@ export interface ClipRecord {
   warnings: string[];
   images: ClipImage[];
   archivedAt: number | null;
+  translation?: ClipTranslationState | null;
 }
 
 export interface ClipsResponse {

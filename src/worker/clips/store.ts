@@ -1,6 +1,19 @@
-import type { ClipImage, ClipRecord, ClipStatus } from '../../shared/clips';
+import type { ClipImage, ClipRecord, ClipStatus, ClipTranslationState } from '../../shared/clips';
 import { isValidKey } from '../../shared/path';
 import { safeClipTitle } from '../../shared/clips';
+import {
+  TRANSLATION_PROMPT_VERSION,
+  TRANSLATION_TARGET_LANG,
+  type TranslationJobStatus,
+} from '../../shared/translation';
+
+const DOC_LOOKUP_CHUNK = 80;
+const TERMINAL_JOB_VISIBLE_MS = 24 * 60 * 60_000;
+
+function isNoSuchTableError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /no such table/i.test(msg);
+}
 
 interface Row {
   id: string; source_url: string; title: string; status: ClipStatus; file_path: string;
@@ -99,7 +112,150 @@ export async function migrateImageAssetKeys(db: D1Database, docPath: string, new
   }
 }
 
+export async function attachClipTranslations(
+  db: D1Database,
+  clips: ClipRecord[],
+  now = Date.now(),
+): Promise<ClipRecord[]> {
+  const paths = Array.from(new Set(clips.map((c) => c.filePath).filter(Boolean)));
+  if (paths.length === 0) return clips;
+
+  const cachedByPath = new Map<string, number>();
+  const jobByPath = new Map<
+    string,
+    { id: string; status: TranslationJobStatus; doneCount: number; totalCount: number; failedCount: number; error: string }
+  >();
+  const cutoff = now - TERMINAL_JOB_VISIBLE_MS;
+
+  for (let start = 0; start < paths.length; start += DOC_LOOKUP_CHUNK) {
+    const chunk = paths.slice(start, start + DOC_LOOKUP_CHUNK);
+    const placeholders = chunk.map(() => '?').join(', ');
+
+    try {
+      const counts = await db
+        .prepare(
+          `SELECT doc_path, COUNT(*) AS cached_count
+           FROM translations
+           WHERE target_lang = ? AND prompt_version = ? AND doc_path IN (${placeholders})
+           GROUP BY doc_path`,
+        )
+        .bind(TRANSLATION_TARGET_LANG, TRANSLATION_PROMPT_VERSION, ...chunk)
+        .all<{ doc_path: string; cached_count: number }>();
+      for (const row of counts.results ?? []) {
+        cachedByPath.set(row.doc_path, Number(row.cached_count) || 0);
+      }
+    } catch (error) {
+      if (!isNoSuchTableError(error)) throw error;
+    }
+
+    try {
+      const jobs = await db
+        .prepare(
+          `SELECT id, doc_path, status, done_count, total_count, failed_count, error
+           FROM translation_jobs
+           WHERE target_lang = ? AND prompt_version = ? AND doc_path IN (${placeholders})
+             AND (status IN ('queued', 'running') OR updated_at >= ?)
+           ORDER BY CASE WHEN status IN ('queued', 'running') THEN 0 ELSE 1 END, updated_at DESC, created_at DESC`,
+        )
+        .bind(TRANSLATION_TARGET_LANG, TRANSLATION_PROMPT_VERSION, ...chunk, cutoff)
+        .all<{
+          id: string;
+          doc_path: string;
+          status: TranslationJobStatus;
+          done_count: number;
+          total_count: number;
+          failed_count: number;
+          error: string;
+        }>();
+      for (const row of jobs.results ?? []) {
+        if (!jobByPath.has(row.doc_path)) {
+          jobByPath.set(row.doc_path, {
+            id: row.id,
+            status: row.status,
+            doneCount: Number(row.done_count) || 0,
+            totalCount: Number(row.total_count) || 0,
+            failedCount: Number(row.failed_count) || 0,
+            error: row.error ?? '',
+          });
+        }
+      }
+    } catch (error) {
+      if (!isNoSuchTableError(error)) throw error;
+    }
+  }
+
+  return clips.map((clip) => {
+    if (!clip.filePath) return clip;
+    const cachedCount = cachedByPath.get(clip.filePath) ?? 0;
+    const job = jobByPath.get(clip.filePath);
+    if (cachedCount === 0 && !job) return clip;
+    const translation: ClipTranslationState = {
+      cachedCount,
+      jobId: job?.id ?? null,
+      jobStatus: job?.status ?? null,
+      doneCount: job?.doneCount ?? 0,
+      totalCount: job?.totalCount ?? 0,
+      failedCount: job?.failedCount ?? 0,
+      error: job?.error ?? '',
+    };
+    return { ...clip, translation };
+  });
+}
+
+export async function deleteClip(env: Env, id: string): Promise<boolean> {
+  const existing = await getClip(env.DB, id);
+  if (!existing) return false;
+
+  // Delete the clip row first so any concurrent worker stops before writing R2.
+  await env.DB.prepare('DELETE FROM clips WHERE id = ?').bind(id).run();
+
+  if (existing.filePath) {
+    const cleanups: Array<[string, string]> = [
+      ['DELETE FROM reading_progress WHERE doc_path = ?', existing.filePath],
+      ['DELETE FROM annotations WHERE doc_path = ?', existing.filePath],
+      ['DELETE FROM qa_history WHERE doc_path = ?', existing.filePath],
+      ['DELETE FROM translations WHERE doc_path = ?', existing.filePath],
+      ['DELETE FROM translation_jobs WHERE doc_path = ?', existing.filePath],
+    ];
+    for (const [sql, param] of cleanups) {
+      try {
+        await env.DB.prepare(sql).bind(param).run();
+      } catch (error) {
+        if (!isNoSuchTableError(error)) throw error;
+      }
+    }
+  }
+
+  // Strictly scope R2 deletion to the clip's own file under 剪藏/ and its .assets/<id>/ directory.
+  const keysToDelete = new Set<string>();
+  if (existing.filePath && existing.filePath.startsWith('剪藏/') && isValidKey(existing.filePath)) {
+    keysToDelete.add(existing.filePath);
+  }
+  const assetPrefix = `剪藏/.assets/${existing.id}/`;
+  for (const img of existing.images) {
+    if (img.key && img.key.startsWith(assetPrefix) && isValidKey(img.key)) {
+      keysToDelete.add(img.key);
+    }
+  }
+  try {
+    const listed = await env.BUCKET.list({ prefix: assetPrefix, limit: 100 });
+    for (const obj of listed.objects ?? []) {
+      if (obj.key.startsWith(assetPrefix)) keysToDelete.add(obj.key);
+    }
+  } catch {
+    // Best-effort sweep of partial asset uploads.
+  }
+
+  if (keysToDelete.size > 0) {
+    await env.BUCKET.delete(Array.from(keysToDelete));
+  }
+
+  return true;
+}
+
 export async function saveClipMarkdown(env: Env, clip: ClipRecord, title: string, markdown: string, warnings: string[], status: 'ready' | 'partial', now: number, images?: ClipImage[]): Promise<ClipRecord> {
+  const stillExists = await env.DB.prepare('SELECT id FROM clips WHERE id = ?').bind(clip.id).first<{ id: string }>();
+  if (!stillExists) return clip;
   const date = new Date(clip.createdAt).toISOString().slice(0, 10);
   const path = `剪藏/${date}-${safeClipTitle(title)}-${clip.id.slice(-8)}.md`;
   if (!isValidKey(path)) throw new Error('生成文件路径失败');
@@ -112,5 +268,5 @@ export async function saveClipMarkdown(env: Env, clip: ClipRecord, title: string
     await env.DB.prepare("UPDATE clips SET title = ?, file_path = ?, status = ?, warnings = ?, error = '', lease_until = 0, updated_at = ? WHERE id = ?")
       .bind(title, path, status, JSON.stringify(warnings), now, clip.id).run();
   }
-  return (await getClip(env.DB, clip.id))!;
+  return (await getClip(env.DB, clip.id)) ?? clip;
 }

@@ -117,6 +117,13 @@ export class FakeR2Bucket {
     return this.meta(key, obj) as unknown as R2Object;
   }
 
+  async delete(keys: string | string[]): Promise<void> {
+    const list = Array.isArray(keys) ? keys : [keys];
+    for (const key of list) {
+      this.store.delete(key);
+    }
+  }
+
   async get(key: string, options?: R2GetOptions): Promise<R2ObjectBody | null> {
     this.getCalls += 1;
     const obj = this.store.get(key);

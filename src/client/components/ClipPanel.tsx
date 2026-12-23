@@ -9,16 +9,36 @@ import {
   ExternalLink,
   FilePenLine,
   ImageDown,
+  Languages,
   LoaderCircle,
   RefreshCw,
   Scissors,
+  Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { detectClipSourceKind, extractFirstUrlFromText, normalizeClipUrl } from '../../shared/clips';
-import type { ClipRecord } from '../../shared/clips';
-import { ApiRequestError } from '../api';
-import { archiveClip, archiveClipImages, createClip, fetchClips, retryClip, saveClipContent } from '../clipApi';
+import type { ClipRecord, ClipTranslationState } from '../../shared/clips';
+import {
+  isActiveTranslationJobStatus,
+  MAX_TRANSLATE_ITEM_CHARS,
+  MAX_TRANSLATION_JOB_BODY_BYTES,
+  MAX_TRANSLATION_JOB_ITEMS,
+  TRANSLATION_TARGET_LANG,
+  type TranslateBatchItemInput,
+} from '../../shared/translation';
+import { ApiRequestError, fetchFileText } from '../api';
+import {
+  archiveClip,
+  archiveClipImages,
+  createClip,
+  deleteClip,
+  fetchClips,
+  retryClip,
+  saveClipContent,
+} from '../clipApi';
+import { cancelBackgroundTranslation, startBackgroundTranslation } from '../translationApi';
 
 const LABELS: Record<ClipRecord['status'], string> = {
   queued: '等待处理',
@@ -44,6 +64,35 @@ function formatClipDate(timestamp: number): string {
   }
 }
 
+function translationBadgeInfo(
+  tr: ClipTranslationState | null | undefined,
+): { text: string; tone: 'running' | 'done' | 'warn'; title?: string } | null {
+  if (!tr) return null;
+  if (isActiveTranslationJobStatus(tr.jobStatus)) {
+    if (tr.jobStatus === 'queued' && tr.doneCount === 0) {
+      return { text: '后台翻译排队中', tone: 'running' };
+    }
+    return { text: `后台翻译中 ${tr.doneCount}/${tr.totalCount}`, tone: 'running' };
+  }
+  if (tr.jobStatus === 'failed') {
+    return {
+      text: tr.cachedCount > 0 ? `翻译中断 · 已译 ${tr.cachedCount} 段` : '翻译中断',
+      tone: 'warn',
+      title: tr.error || undefined,
+    };
+  }
+  if (tr.jobStatus === 'partial') {
+    return {
+      text: `已译 ${tr.cachedCount} 段 · ${tr.failedCount} 失败`,
+      tone: 'warn',
+    };
+  }
+  if (tr.cachedCount > 0) {
+    return { text: `已译 ${tr.cachedCount} 段`, tone: 'done' };
+  }
+  return null;
+}
+
 interface Feedback {
   text: string;
   tone: 'info' | 'error';
@@ -51,12 +100,16 @@ interface Feedback {
 
 export function ClipPanel({
   urls,
+  aiEnabled = false,
   onOpenFile,
+  onDeletedFile,
   onClose,
   onUnauthorized,
 }: {
   urls: string[];
+  aiEnabled?: boolean;
   onOpenFile: (path: string) => void;
+  onDeletedFile?: (filePath: string) => void;
   onClose: () => void;
   onUnauthorized: () => void;
 }) {
@@ -69,19 +122,25 @@ export function ClipPanel({
   const [savingManual, setSavingManual] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [copiedBookmarklet, setCopiedBookmarklet] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    fetchClips()
-      .then(setClips)
-      .catch((error: unknown) => {
-        if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
-        else setFeedback({ text: error instanceof Error ? error.message : '加载失败', tone: 'error' });
-      });
-  }, [onUnauthorized]);
+  const load = useCallback(
+    (includeArchived = showArchived) => {
+      return fetchClips(includeArchived)
+        .then(setClips)
+        .catch((error: unknown) => {
+          if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
+          else setFeedback({ text: error instanceof Error ? error.message : '加载失败', tone: 'error' });
+        });
+    },
+    [onUnauthorized, showArchived],
+  );
 
   useEffect(() => {
-    load();
-  }, [load]);
+    void load(showArchived);
+  }, [load, showArchived]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -91,11 +150,63 @@ export function ClipPanel({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  const hasActiveWork = clips.some(
+    (x) =>
+      x.status === 'queued' ||
+      x.status === 'processing' ||
+      isActiveTranslationJobStatus(x.translation?.jobStatus),
+  );
+
+  // Visibility-aware 4s polling while any clip or background translation job is running.
   useEffect(() => {
-    if (!clips.some((x) => x.status === 'queued' || x.status === 'processing')) return;
-    const timer = window.setInterval(load, 4000);
-    return () => window.clearInterval(timer);
-  }, [clips, load]);
+    if (!hasActiveWork) return;
+    let stopped = false;
+    let timerId: number | null = null;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const schedule = () => {
+      if (stopped) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      clearTimer();
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        void load(showArchived).finally(() => {
+          if (!stopped) schedule();
+        });
+      }, 4000);
+    };
+
+    const onVisibility = () => {
+      if (stopped) return;
+      if (document.visibilityState === 'hidden') {
+        clearTimer();
+      } else {
+        clearTimer();
+        void load(showArchived).finally(() => {
+          if (!stopped) schedule();
+        });
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    schedule();
+
+    return () => {
+      stopped = true;
+      clearTimer();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [hasActiveWork, load, showArchived]);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -170,6 +281,146 @@ export function ClipPanel({
       setFeedback({ text: '正文保存失败，请重试', tone: 'error' });
     } finally {
       setSavingManual(false);
+    }
+  };
+
+  const handleDelete = async (clip: ClipRecord) => {
+    if (deletingId) return;
+    setDeletingId(clip.id);
+    setFeedback(null);
+    try {
+      await deleteClip(clip.id);
+      setClips((prev) => prev.filter((x) => x.id !== clip.id));
+      setConfirmDeleteId(null);
+      if (manualFor === clip.id) {
+        setManualFor(null);
+        setManual('');
+      }
+      if (clip.filePath) onDeletedFile?.(clip.filePath);
+      setFeedback({
+        text: clip.filePath ? '已删除收藏及对应 R2 文件' : '已删除收藏记录',
+        tone: 'info',
+      });
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
+      setFeedback({
+        text: error instanceof Error ? error.message : '删除失败，请重试',
+        tone: 'error',
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleStartTranslation = async (clip: ClipRecord) => {
+    if (!clip.filePath || translatingId) return;
+    setTranslatingId(clip.id);
+    setFeedback(null);
+    try {
+      const markdown = await fetchFileText(clip.filePath);
+      const [{ renderMarkdown }, { extractTranslatableSegments }] = await Promise.all([
+        import('../viewers/md-renderer'),
+        import('../translation/segments'),
+      ]);
+      const rendered = renderMarkdown(markdown, { docPath: clip.filePath });
+      const offscreen = document.createElement('div');
+      offscreen.className = 'md-content';
+      offscreen.innerHTML = rendered.html;
+      const segments = extractTranslatableSegments(offscreen);
+
+      const seenHashes = new Set<string>();
+      const encoder = new TextEncoder();
+      const maxBytes = MAX_TRANSLATION_JOB_BODY_BYTES - 8192;
+      const items: TranslateBatchItemInput[] = [];
+      let totalEligible = 0;
+      let usedBytes = 0;
+
+      for (const seg of segments) {
+        if (!seg.sourceText || seg.sourceText.length > MAX_TRANSLATE_ITEM_CHARS) continue;
+        if (seenHashes.has(seg.hash)) continue;
+        seenHashes.add(seg.hash);
+        totalEligible += 1;
+        if (items.length >= MAX_TRANSLATION_JOB_ITEMS) continue;
+        const entry: TranslateBatchItemInput = { hash: seg.hash, text: seg.sourceText, kind: seg.kind };
+        const entryBytes = encoder.encode(JSON.stringify(entry)).byteLength + 1;
+        if (items.length > 0 && usedBytes + entryBytes > maxBytes) continue;
+        items.push(entry);
+        usedBytes += entryBytes;
+      }
+
+      if (items.length === 0) {
+        setFeedback({ text: '这篇文档没有需要英译中的英文段落', tone: 'info' });
+        return;
+      }
+
+      const res = await startBackgroundTranslation({
+        docPath: clip.filePath,
+        targetLang: TRANSLATION_TARGET_LANG,
+        items,
+      });
+
+      if (res.alreadyCached) {
+        await load(showArchived);
+        setFeedback({ text: '这篇文档已全部译完，打开即可秒看双语', tone: 'info' });
+        return;
+      }
+
+      if (res.job) {
+        const job = res.job;
+        setClips((prev) =>
+          prev.map((x) =>
+            x.id === clip.id
+              ? {
+                  ...x,
+                  translation: {
+                    cachedCount: x.translation?.cachedCount ?? 0,
+                    jobId: job.id,
+                    jobStatus: job.status,
+                    doneCount: job.doneCount,
+                    totalCount: job.totalCount,
+                    failedCount: job.failedCount,
+                    error: job.error,
+                  },
+                }
+              : x,
+          ),
+        );
+        const truncated = items.length < totalEligible;
+        setFeedback({
+          text: truncated
+            ? `已提交前 ${items.length} 段后台翻译，关闭页面也会继续`
+            : `已提交后台翻译（共 ${job.totalCount} 段），关闭页面也会继续`,
+          tone: 'info',
+        });
+      }
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
+      setFeedback({
+        text: error instanceof Error ? error.message : '启动后台翻译失败，请重试',
+        tone: 'error',
+      });
+    } finally {
+      setTranslatingId(null);
+    }
+  };
+
+  const handleCancelTranslation = async (clip: ClipRecord) => {
+    const jobId = clip.translation?.jobId;
+    if (!jobId || translatingId) return;
+    setTranslatingId(clip.id);
+    setFeedback(null);
+    try {
+      await cancelBackgroundTranslation(jobId);
+      await load(showArchived);
+      setFeedback({ text: '已取消后台翻译，已译段落保留', tone: 'info' });
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
+      setFeedback({
+        text: error instanceof Error ? error.message : '取消后台翻译失败',
+        tone: 'error',
+      });
+    } finally {
+      setTranslatingId(null);
     }
   };
 
@@ -319,14 +570,20 @@ export function ClipPanel({
                 <button
                   type="button"
                   aria-pressed={!showArchived}
-                  onClick={() => setShowArchived(false)}
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    setShowArchived(false);
+                  }}
                 >
                   待读{activeCount > 0 ? ` ${activeCount}` : ''}
                 </button>
                 <button
                   type="button"
                   aria-pressed={showArchived}
-                  onClick={() => setShowArchived(true)}
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    setShowArchived(true);
+                  }}
                 >
                   已归档{archivedCount > 0 ? ` ${archivedCount}` : ''}
                 </button>
@@ -352,19 +609,23 @@ export function ClipPanel({
                     (image) => image.status === 'failed' || image.status === 'pending',
                   );
                   const linkedImgCount = clip.images.filter((image) => image.status === 'linked').length;
+                  const clipBusy = clip.status === 'queued' || clip.status === 'processing';
                   const canRetry =
                     clip.status === 'failed' ||
                     Boolean(clip.error) ||
-                    (Boolean(clip.filePath) && hasFailedOrPendingImg && clip.status !== 'queued' && clip.status !== 'processing');
+                    (Boolean(clip.filePath) && hasFailedOrPendingImg && !clipBusy);
                   const canArchiveImages =
-                    Boolean(clip.filePath) &&
-                    !hasFailedOrPendingImg &&
-                    linkedImgCount > 0 &&
-                    clip.status !== 'queued' &&
-                    clip.status !== 'processing';
+                    Boolean(clip.filePath) && !hasFailedOrPendingImg && linkedImgCount > 0 && !clipBusy;
                   const sourceKind = detectClipSourceKind(clip.sourceUrl);
                   const sourceTag = sourceKind === 'x' ? 'X' : sourceKind === 'wechat' ? '公众号' : null;
                   const isManualOpen = manualFor === clip.id;
+                  const tr = clip.translation;
+                  const trBadge = translationBadgeInfo(tr);
+                  const trActive = isActiveTranslationJobStatus(tr?.jobStatus);
+                  const trBusy = translatingId === clip.id;
+                  const canTranslate = aiEnabled && Boolean(clip.filePath) && !clipBusy;
+                  const isConfirmDelete = confirmDeleteId === clip.id;
+                  const isDeleting = deletingId === clip.id;
 
                   return (
                     <article key={clip.id} className="clip-card">
@@ -386,14 +647,26 @@ export function ClipPanel({
                           </span>
                           <time className="clip-date">{formatClipDate(clip.createdAt)}</time>
                         </div>
-                        <span className={`clip-status is-${clip.status}`}>
-                          {clip.status === 'processing' ? (
-                            <LoaderCircle size={11} className="clip-spin" aria-hidden="true" />
-                          ) : (
-                            <span className="clip-status-dot" aria-hidden="true" />
-                          )}
-                          {LABELS[clip.status]}
-                        </span>
+                        <div className="clip-card-badges">
+                          {trBadge ? (
+                            <span className={`clip-tr-badge is-${trBadge.tone}`} title={trBadge.title}>
+                              {trBadge.tone === 'running' ? (
+                                <LoaderCircle size={11} className="clip-spin" aria-hidden="true" />
+                              ) : (
+                                <Languages size={11} aria-hidden="true" />
+                              )}
+                              {trBadge.text}
+                            </span>
+                          ) : null}
+                          <span className={`clip-status is-${clip.status}`}>
+                            {clip.status === 'processing' ? (
+                              <LoaderCircle size={11} className="clip-spin" aria-hidden="true" />
+                            ) : (
+                              <span className="clip-status-dot" aria-hidden="true" />
+                            )}
+                            {LABELS[clip.status]}
+                          </span>
+                        </div>
                       </div>
 
                       {clip.filePath ? (
@@ -432,13 +705,49 @@ export function ClipPanel({
                           </button>
                         ) : null}
 
+                        {canTranslate ? (
+                          trActive && tr?.jobId ? (
+                            <button
+                              type="button"
+                              className="btn-ghost clip-btn clip-btn-danger"
+                              disabled={trBusy}
+                              onClick={() => void handleCancelTranslation(clip)}
+                            >
+                              {trBusy ? (
+                                <LoaderCircle size={13} className="clip-spin" aria-hidden="true" />
+                              ) : (
+                                <Square size={12} aria-hidden="true" />
+                              )}
+                              取消翻译
+                            </button>
+                          ) : tr?.jobStatus !== 'done' ? (
+                            <button
+                              type="button"
+                              className="btn-ghost clip-btn"
+                              disabled={trBusy}
+                              onClick={() => void handleStartTranslation(clip)}
+                            >
+                              {trBusy ? (
+                                <LoaderCircle size={14} className="clip-spin" aria-hidden="true" />
+                              ) : (
+                                <Languages size={14} aria-hidden="true" />
+                              )}
+                              {trBusy
+                                ? '提交中…'
+                                : tr?.jobStatus === 'failed' || tr?.jobStatus === 'partial'
+                                  ? '续翻剩余'
+                                  : '后台翻译'}
+                            </button>
+                          ) : null
+                        ) : null}
+
                         {canRetry ? (
                           <button
                             type="button"
                             className="btn-ghost clip-btn"
                             onClick={() =>
                               void retryClip(clip.id)
-                                .then(load)
+                                .then(() => load(showArchived))
                                 .catch(() => setFeedback({ text: '重试提交失败', tone: 'error' }))
                             }
                           >
@@ -483,22 +792,60 @@ export function ClipPanel({
                           补录正文
                         </button>
 
-                        <button
-                          type="button"
-                          className="btn-ghost clip-btn clip-btn-archive"
-                          onClick={() =>
-                            void archiveClip(clip.id, clip.archivedAt === null)
-                              .then(load)
-                              .catch(() => setFeedback({ text: '归档失败', tone: 'error' }))
-                          }
-                        >
-                          {clip.archivedAt === null ? (
-                            <Archive size={14} aria-hidden="true" />
+                        <div className="clip-card-tail-actions">
+                          <button
+                            type="button"
+                            className="btn-ghost clip-btn clip-btn-muted"
+                            onClick={() =>
+                              void archiveClip(clip.id, clip.archivedAt === null)
+                                .then(() => load(showArchived))
+                                .catch(() => setFeedback({ text: '归档失败', tone: 'error' }))
+                            }
+                          >
+                            {clip.archivedAt === null ? (
+                              <Archive size={14} aria-hidden="true" />
+                            ) : (
+                              <ArchiveRestore size={14} aria-hidden="true" />
+                            )}
+                            {clip.archivedAt === null ? '归档' : '恢复'}
+                          </button>
+
+                          {isConfirmDelete ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-ghost clip-btn clip-btn-danger-solid"
+                                disabled={isDeleting}
+                                onClick={() => void handleDelete(clip)}
+                              >
+                                {isDeleting ? (
+                                  <LoaderCircle size={13} className="clip-spin" aria-hidden="true" />
+                                ) : (
+                                  <Trash2 size={13} aria-hidden="true" />
+                                )}
+                                {isDeleting ? '删除中…' : '确认删除'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost clip-btn clip-btn-muted"
+                                disabled={isDeleting}
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                取消
+                              </button>
+                            </>
                           ) : (
-                            <ArchiveRestore size={14} aria-hidden="true" />
+                            <button
+                              type="button"
+                              className="btn-ghost clip-btn clip-btn-muted clip-btn-delete"
+                              aria-label="删除收藏"
+                              onClick={() => setConfirmDeleteId(clip.id)}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                              删除
+                            </button>
                           )}
-                          {clip.archivedAt === null ? '归档' : '恢复'}
-                        </button>
+                        </div>
                       </div>
 
                       {isManualOpen ? (

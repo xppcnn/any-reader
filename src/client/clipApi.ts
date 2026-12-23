@@ -11,8 +11,9 @@ async function clipRequest(input: string, init?: RequestInit): Promise<Response>
   }
   return res;
 }
-export async function fetchClips(): Promise<ClipRecord[]> {
-  return ((await (await clipRequest('/api/clips')).json()) as ClipsResponse).clips;
+export async function fetchClips(includeArchived = false): Promise<ClipRecord[]> {
+  const url = includeArchived ? '/api/clips?archived=1' : '/api/clips';
+  return ((await (await clipRequest(url)).json()) as ClipsResponse).clips;
 }
 export async function createClip(url: string): Promise<{ clip: ClipRecord; created: boolean }> {
   return await (await clipRequest('/api/clips', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) })).json();
@@ -28,4 +29,7 @@ export async function saveClipContent(id: string, markdown: string): Promise<Cli
 }
 export async function archiveClip(id: string, archived: boolean): Promise<ClipRecord> {
   return ((await (await clipRequest(`/api/clips/${id}/archive`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ archived }) })).json()) as { clip: ClipRecord }).clip;
+}
+export async function deleteClip(id: string): Promise<void> {
+  await clipRequest(`/api/clips/${id}`, { method: 'DELETE' });
 }

@@ -23,8 +23,11 @@ class SqliteD1 {
   private readonly db = new DatabaseSync(':memory:');
   failNextTitleUpdate = false;
   constructor() {
+    this.db.exec(readFileSync(new URL('../migrations/0001_reading_progress.sql', import.meta.url), 'utf8'));
     this.db.exec(readFileSync(new URL('../migrations/0002_annotations.sql', import.meta.url), 'utf8'));
     this.db.exec(readFileSync(new URL('../migrations/0003_clips.sql', import.meta.url), 'utf8'));
+    this.db.exec(readFileSync(new URL('../migrations/0004_translations.sql', import.meta.url), 'utf8'));
+    this.db.exec(readFileSync(new URL('../migrations/0005_translation_jobs.sql', import.meta.url), 'utf8'));
   }
   prepare(sql: string): SqliteStatement { return new SqliteStatement(this, this.db.prepare(sql), sql); }
 }
@@ -233,5 +236,115 @@ describe('clip worker faults', () => {
     expect(second.status).toBe(200);
     expect(sent.length).toBe(countAfterFirst);
     expect(db.prepare('SELECT version FROM clips WHERE id = ?').get(id)).toEqual({ version: 2 });
+  });
+
+  it('deletes a clip with strict auth/origin checks, removing its R2 markdown/assets and linked D1 rows without touching other docs', async () => {
+    const { env, bucket, db } = setup({ allowed: 'article.example,cdn.example' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://article.example/delete-me');
+    vi.stubGlobal('fetch', async (input: string | URL | Request) =>
+      String(input).startsWith('https://article.example/')
+        ? new Response(articleHtml, { headers: { 'content-type': 'text/html' } })
+        : new Response(png, { headers: { 'content-type': 'image/png' } }),
+    );
+    await processClip(env, { clipId: id, version: 1 });
+    await requestWithCookie(env, cookie, `/api/clips/${id}/archive-images`, { method: 'POST', headers: ORIGIN });
+    await processClip(env, { clipId: id, version: 2 });
+
+    const row = db.prepare('SELECT file_path, images FROM clips WHERE id = ?').get(id) as { file_path: string; images: string };
+    const savedKey = (JSON.parse(row.images)[0] as { key: string }).key;
+    expect(await bucket.head(row.file_path)).not.toBeNull();
+    expect(await bucket.head(savedKey)).not.toBeNull();
+
+    // Seed an unrelated R2 doc and linked D1 rows for this clip
+    bucket.put('notes/keep.md', '# Keep me');
+    const now = Date.now();
+    await db
+      .prepare("INSERT INTO reading_progress (doc_path, kind, anchor, block_index, fraction, total, updated_at, device) VALUES (?, 'markdown', 'b1', 0, 0.5, 10, ?, 'mac')")
+      .bind(row.file_path, now)
+      .run();
+    await db
+      .prepare("INSERT INTO annotations (id, doc_path, doc_kind, target_type, block_anchor, quote, note, created_at, updated_at) VALUES ('ann-del', ?, 'markdown', 'text', 'b1', 'q', 'n', ?, ?)")
+      .bind(row.file_path, now, now)
+      .run();
+    await db
+      .prepare("INSERT INTO qa_history (id, doc_path, target_type, quote, question, answer, created_at) VALUES ('qa-del', ?, 'text', 'q', 'ask', 'ans', ?)")
+      .bind(row.file_path, now)
+      .run();
+    await db
+      .prepare("INSERT INTO translations (doc_path, content_hash, target_lang, prompt_version, translated, model, created_at, updated_at) VALUES (?, '0123456789abcdef', 'zh', 1, '译文', 'm', ?, ?)")
+      .bind(row.file_path, now, now)
+      .run();
+    await db
+      .prepare("INSERT INTO translation_jobs (id, doc_path, target_lang, prompt_version, status, version, total_count, done_count, created_at, updated_at) VALUES ('tr-job-del', ?, 'zh', 1, 'running', 1, 10, 2, ?, ?)")
+      .bind(row.file_path, now, now)
+      .run();
+
+    // Guard checks: 401 unauth, 403 missing/cross origin, 400 bad id, 404 unknown id
+    expect((await requestWithCookie(env, '', `/api/clips/${id}`, { method: 'DELETE', headers: ORIGIN })).status).toBe(401);
+    expect((await requestWithCookie(env, cookie, `/api/clips/${id}`, { method: 'DELETE' })).status).toBe(403);
+    expect((await requestWithCookie(env, cookie, `/api/clips/${id}`, { method: 'DELETE', headers: { Origin: 'https://evil.example' } })).status).toBe(403);
+    expect((await requestWithCookie(env, cookie, '/api/clips/bad!id', { method: 'DELETE', headers: ORIGIN })).status).toBe(400);
+    expect((await requestWithCookie(env, cookie, '/api/clips/unknown-12345678', { method: 'DELETE', headers: ORIGIN })).status).toBe(404);
+
+    // Valid DELETE removes clip, R2 file + asset, and all linked D1 rows
+    const delRes = await requestWithCookie(env, cookie, `/api/clips/${id}`, { method: 'DELETE', headers: ORIGIN });
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({ ok: true, id });
+
+    expect(db.prepare('SELECT id FROM clips WHERE id = ?').get(id)).toBeUndefined();
+    expect(db.prepare('SELECT doc_path FROM reading_progress WHERE doc_path = ?').get(row.file_path)).toBeUndefined();
+    expect(db.prepare('SELECT id FROM annotations WHERE doc_path = ?').get(row.file_path)).toBeUndefined();
+    expect(db.prepare('SELECT id FROM qa_history WHERE doc_path = ?').get(row.file_path)).toBeUndefined();
+    expect(db.prepare('SELECT doc_path FROM translations WHERE doc_path = ?').get(row.file_path)).toBeUndefined();
+    expect(db.prepare('SELECT id FROM translation_jobs WHERE doc_path = ?').get(row.file_path)).toBeUndefined();
+    expect(await bucket.head(row.file_path)).toBeNull();
+    expect(await bucket.head(savedKey)).toBeNull();
+    expect(await bucket.head('notes/keep.md')).not.toBeNull();
+  });
+
+  it('enriches GET /api/clips with translation cache counts and active/recent job status', async () => {
+    const { env, db } = setup({ allowed: 'article.example' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://article.example/translated');
+    vi.stubGlobal('fetch', async () => new Response(articleHtml, { headers: { 'content-type': 'text/html' } }));
+    await processClip(env, { clipId: id, version: 1 });
+
+    const row = db.prepare('SELECT file_path FROM clips WHERE id = ?').get(id) as { file_path: string };
+    const now = Date.now();
+    await db
+      .prepare("INSERT INTO translations (doc_path, content_hash, target_lang, prompt_version, translated, model, created_at, updated_at) VALUES (?, 'aaaaaaaaaaaaaaaa', 'zh', 1, '第一段', 'm', ?, ?)")
+      .bind(row.file_path, now, now)
+      .run();
+    await db
+      .prepare("INSERT INTO translations (doc_path, content_hash, target_lang, prompt_version, translated, model, created_at, updated_at) VALUES (?, 'bbbbbbbbbbbbbbbb', 'zh', 1, '第二段', 'm', ?, ?)")
+      .bind(row.file_path, now, now)
+      .run();
+    await db
+      .prepare("INSERT INTO translation_jobs (id, doc_path, target_lang, prompt_version, status, version, total_count, done_count, failed_count, error, created_at, updated_at) VALUES ('tr-job-live', ?, 'zh', 1, 'running', 1, 8, 2, 0, '', ?, ?)")
+      .bind(row.file_path, now, now)
+      .run();
+
+    const listRes = await requestWithCookie(env, cookie, '/api/clips');
+    expect(listRes.status).toBe(200);
+    const body = (await listRes.json()) as {
+      clips: Array<{
+        id: string;
+        translation?: {
+          cachedCount: number;
+          jobId: string | null;
+          jobStatus: string | null;
+          doneCount: number;
+          totalCount: number;
+        };
+      }>;
+    };
+    expect(body.clips[0]?.translation).toMatchObject({
+      cachedCount: 2,
+      jobId: 'tr-job-live',
+      jobStatus: 'running',
+      doneCount: 2,
+      totalCount: 8,
+    });
   });
 });

@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { requireOwner } from '../auth';
 import { applyImageDefinitions, imageWarning, normalizeClipUrl } from '../../shared/clips';
 import { isPermanentClipError } from './policy';
-import { createClip, getClip, listClips, migrateImageAssetKeys, queueArchiveClipImages, retryClip, saveClipMarkdown } from './store';
+import { attachClipTranslations, createClip, deleteClip, getClip, listClips, migrateImageAssetKeys, queueArchiveClipImages, retryClip, saveClipMarkdown } from './store';
 
 const UUID = /^[a-z0-9-]{8,64}$/;
 
@@ -14,7 +14,8 @@ function allowedOrigin(request: Request): boolean {
 export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
   app.get('/api/clips', requireOwner, async (c) => {
     const all = c.req.query('archived') === '1';
-    return c.json({ clips: await listClips(c.env.DB, all) });
+    const clips = await listClips(c.env.DB, all);
+    return c.json({ clips: await attachClipTranslations(c.env.DB, clips) });
   });
 
   app.post('/api/clips', requireOwner, async (c) => {
@@ -85,6 +86,15 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
       .bind(body.archived ? Date.now() : null, Date.now(), id).run();
     const clip = await getClip(c.env.DB, id);
     return clip ? c.json({ clip }) : c.json({ error: '收藏不存在' }, 404);
+  });
+
+  app.delete('/api/clips/:id', requireOwner, async (c) => {
+    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+    const id = c.req.param('id');
+    if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
+    const deleted = await deleteClip(c.env, id);
+    if (!deleted) return c.json({ error: '收藏不存在' }, 404);
+    return c.json({ ok: true, id });
   });
 }
 
