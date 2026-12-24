@@ -81,10 +81,13 @@ describe('shared translation helpers', () => {
     expect(a).not.toBe(c);
   });
 
-  it('decides EN->ZH eligibility accurately for technical prose vs Chinese/code/symbols', () => {
+  it('decides EN->ZH eligibility accurately for technical prose vs Chinese/code/symbols and supports JP/KR', () => {
     expect(shouldTranslateEnToZh('Cloudflare Workers run V8 isolates at the edge.')).toBe(true);
     expect(shouldTranslateEnToZh('Use {{C0}} to configure {{C1}} timeouts.')).toBe(true);
     expect(shouldTranslateEnToZh('这是中文技术文档，里面提到了 Cloudflare Workers 和 API。')).toBe(false);
+    expect(shouldTranslateEnToZh('React Server Components 在 SSR 时的 hydration 机制')).toBe(false);
+    expect(shouldTranslateEnToZh('クラウドフレアのワーカーで高速に動作します。')).toBe(true);
+    expect(shouldTranslateEnToZh('클라우드플레어 워커로 빠르게 실행됩니다.')).toBe(true);
     expect(shouldTranslateEnToZh('{{C0}}')).toBe(false);
     expect(shouldTranslateEnToZh('https://go.dev/blog/slices-intro')).toBe(false);
     expect(shouldTranslateEnToZh('2026-12-21 · 100%')).toBe(false);
@@ -234,7 +237,7 @@ describe('/api/translations endpoints', () => {
     });
     expect(del.status).toBe(200);
     const afterDel = await requestWithCookie(env, cookie, '/api/translations?path=clips/go.md&lang=zh');
-    expect(await afterDel.json()).toEqual({ items: {}, promptVersion: TRANSLATION_PROMPT_VERSION });
+    expect(await afterDel.json()).toMatchObject({ items: {}, promptVersion: TRANSLATION_PROMPT_VERSION });
   });
 
   it('reports partial failures when LLM omits an item and maps upstream errors to 502', async () => {
@@ -337,9 +340,46 @@ describe('/api/translations endpoints', () => {
 
     // Confirm broken/duplicate items were NOT cached in D1.
     const cached = await requestWithCookie(env, cookie, '/api/translations?path=clips/validate.md&lang=zh');
-    expect(await cached.json()).toEqual({
+    expect(await cached.json()).toMatchObject({
       items: { [hOk]: '在 {{M0}} 结束前调用 {{C0}}。' },
       promptVersion: TRANSLATION_PROMPT_VERSION,
     });
+  });
+
+  it('supports incremental ?since= filtering on GET /api/translations', async () => {
+    const { env } = setup(true);
+    const cookie = await loginCookie(env);
+    const s1 = 'First cached paragraph.';
+    const s2 = 'Second newer paragraph.';
+    const h1 = hashTranslationSource(s1);
+    const h2 = hashTranslationSource(s2);
+
+    mockOpenAiJson(JSON.stringify({ translations: [{ id: h1, text: '第一段。' }] }));
+    await requestWithCookie(env, cookie, '/api/translations/batch', {
+      method: 'POST',
+      headers: { ...ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ docPath: 'clips/inc.md', targetLang: 'zh', items: [{ text: s1, kind: 'paragraph' }] }),
+    });
+
+    const firstGet = (await (
+      await requestWithCookie(env, cookie, '/api/translations?path=clips/inc.md&lang=zh')
+    ).json()) as { items: Record<string, string>; serverTime?: number };
+    expect(firstGet.items).toEqual({ [h1]: '第一段。' });
+    expect(typeof firstGet.serverTime).toBe('number');
+
+    const cutoff = (firstGet.serverTime ?? Date.now()) + 10;
+    await new Promise((r) => setTimeout(r, 15));
+
+    mockOpenAiJson(JSON.stringify({ translations: [{ id: h2, text: '第二段。' }] }));
+    await requestWithCookie(env, cookie, '/api/translations/batch', {
+      method: 'POST',
+      headers: { ...ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ docPath: 'clips/inc.md', targetLang: 'zh', items: [{ text: s2, kind: 'paragraph' }] }),
+    });
+
+    const incGet = (await (
+      await requestWithCookie(env, cookie, `/api/translations?path=clips/inc.md&lang=zh&since=${cutoff}`)
+    ).json()) as { items: Record<string, string> };
+    expect(incGet.items).toEqual({ [h2]: '第二段。' });
   });
 });

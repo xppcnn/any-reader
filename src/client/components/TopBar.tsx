@@ -24,6 +24,7 @@ export interface TopBarProps {
   askOpen?: boolean;
   onOpenAsk?: () => void;
   translateOpen?: boolean;
+  translateActive?: boolean;
   onToggleTranslate?: () => void;
 }
 
@@ -55,6 +56,7 @@ export function TopBar({
   askOpen = false,
   onOpenAsk,
   translateOpen = false,
+  translateActive = false,
   onToggleTranslate,
 }: TopBarProps) {
   const { bookName, fileName } = bookCrumb(docPath);
@@ -152,11 +154,11 @@ export function TopBar({
         </div>
         {onToggleTranslate ? (
           <button
-            className="icon-btn"
+            className={`icon-btn${translateActive ? ' is-tr-active' : ''}`}
             type="button"
             aria-label="中英对照翻译"
             aria-pressed={translateOpen}
-            title="中英对照翻译"
+            title={translateActive ? '中英对照翻译（已开启）' : '中英对照翻译'}
             onClick={onToggleTranslate}
           >
             <Languages size={17} aria-hidden="true" />

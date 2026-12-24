@@ -1,5 +1,10 @@
 import { Cloud, Languages, RotateCw, Square, X } from 'lucide-react';
-import { isActiveTranslationJobStatus, type TranslationMode } from '../../shared/translation';
+import { useEffect, useState } from 'react';
+import {
+  isActiveTranslationJobStatus,
+  MAX_TRANSLATION_JOB_ITEMS,
+  type TranslationMode,
+} from '../../shared/translation';
 import type { TranslationStats } from '../translation/controller';
 
 export interface TranslationBarProps {
@@ -7,6 +12,7 @@ export interface TranslationBarProps {
   stats: TranslationStats;
   onChangeMode: (mode: TranslationMode) => void;
   onRetranslate: () => void;
+  onRetryFailed?: () => void;
   onStartBackground?: () => void;
   onCancelBackground?: () => void;
   onClose: () => void;
@@ -19,7 +25,7 @@ const MODES: Array<{ value: TranslationMode; label: string }> = [
 ];
 
 function formatStatus(mode: TranslationMode, stats: TranslationStats): { text: string; warn: boolean } {
-  if (stats.total === 0) return { text: '当前文档无英文段落', warn: false };
+  if (stats.total === 0) return { text: '当前文档无可译外文段落', warn: false };
 
   const job = stats.backgroundJob ?? null;
   const jobActive = isActiveTranslationJobStatus(job?.status);
@@ -84,16 +90,32 @@ export function TranslationBar({
   stats,
   onChangeMode,
   onRetranslate,
+  onRetryFailed,
   onStartBackground,
   onCancelBackground,
   onClose,
 }: TranslationBarProps) {
+  const [confirmRetranslate, setConfirmRetranslate] = useState(false);
+
+  useEffect(() => {
+    if (!confirmRetranslate) return;
+    const timer = window.setTimeout(() => setConfirmRetranslate(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmRetranslate]);
+
   const job = stats.backgroundJob ?? null;
   const isJobActive = isActiveTranslationJobStatus(job?.status);
   const jobSubmitting = Boolean(stats.jobSubmitting);
   const status = formatStatus(mode, stats);
-  const showBgStart = !isJobActive && stats.total > 0 && stats.done < stats.total && Boolean(onStartBackground);
+  const remaining = Math.max(0, stats.total - stats.done);
+  const showBgStart = !isJobActive && stats.total > 0 && remaining > 0 && Boolean(onStartBackground);
   const showBgCancel = isJobActive && Boolean(onCancelBackground);
+  const showRetryFailed = !isJobActive && !stats.busy && stats.failed > 0 && Boolean(onRetryFailed);
+  const bgLabel =
+    remaining > MAX_TRANSLATION_JOB_ITEMS
+      ? `后台翻前 ${MAX_TRANSLATION_JOB_ITEMS} 段`
+      : '后台全篇';
+  const retranslateDisabled = stats.busy || isJobActive || jobSubmitting || stats.total === 0;
 
   return (
     <div className="tr-bar" role="region" aria-label="中英对照翻译控制条">
@@ -117,6 +139,18 @@ export function TranslationBar({
           {status.text}
         </span>
         <div className="tr-bar-actions">
+          {showRetryFailed ? (
+            <button
+              type="button"
+              className="tr-bar-bg-btn"
+              aria-label="重试失败段落"
+              title="重新翻译失败的段落"
+              onClick={onRetryFailed}
+            >
+              <RotateCw size={12} aria-hidden="true" />
+              <span>重试失败</span>
+            </button>
+          ) : null}
           {showBgCancel ? (
             <button
               type="button"
@@ -139,24 +173,39 @@ export function TranslationBar({
               onClick={onStartBackground}
             >
               <Cloud size={13} aria-hidden="true" />
-              <span>后台全篇</span>
+              <span>{bgLabel}</span>
             </button>
           ) : null}
-          <button
-            type="button"
-            className="icon-btn tr-bar-btn"
-            aria-label="重新翻译本篇"
-            title="重新翻译本篇"
-            disabled={stats.busy || isJobActive || jobSubmitting || stats.total === 0}
-            onClick={onRetranslate}
-          >
-            <RotateCw size={15} className={stats.busy ? 'tr-spin' : undefined} aria-hidden="true" />
-          </button>
+          {confirmRetranslate && !retranslateDisabled ? (
+            <button
+              type="button"
+              className="tr-bar-bg-btn is-warn-confirm"
+              aria-label="确认重新翻译本篇"
+              title="将清空本篇译文缓存并重新翻译"
+              onClick={() => {
+                setConfirmRetranslate(false);
+                onRetranslate();
+              }}
+            >
+              确认重译
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="icon-btn tr-bar-btn"
+              aria-label="重新翻译本篇"
+              title="重新翻译本篇"
+              disabled={retranslateDisabled}
+              onClick={() => setConfirmRetranslate(true)}
+            >
+              <RotateCw size={15} className={stats.busy ? 'tr-spin' : undefined} aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn tr-bar-btn"
             aria-label="关闭中英对照"
-            title="关闭中英对照"
+            title="收起翻译控制条"
             onClick={onClose}
           >
             <X size={15} aria-hidden="true" />

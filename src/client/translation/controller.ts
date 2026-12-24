@@ -13,6 +13,7 @@ import {
   type TranslationsGetResponse,
 } from '../../shared/translation';
 import { ApiRequestError } from '../api';
+import { geometryTarget } from '../progress';
 import { BackgroundJobActiveError } from '../translationApi';
 import {
   renderSegmentTranslation,
@@ -53,6 +54,35 @@ export interface TranslationControllerOptions {
   onUnauthorized?: () => void;
   onBackgroundJobDetected?: (job: TranslationJobSummary) => void;
   onForegroundProgress?: () => void;
+}
+
+function captureScrollAnchor(container: HTMLElement): {
+  scroller: HTMLElement;
+  el: HTMLElement;
+  offsetTop: number;
+} | null {
+  const scroller = container.closest<HTMLElement>('.article-scroll');
+  if (!scroller || scroller.scrollTop <= 0) return null;
+  const scrollerTop = scroller.getBoundingClientRect().top;
+  const blocks = Array.from(container.querySelectorAll<HTMLElement>('[data-block-id]'));
+  for (const el of blocks) {
+    const rect = geometryTarget(el).getBoundingClientRect();
+    if (rect.height <= 0) continue;
+    if (rect.bottom > scrollerTop + 8) {
+      return { scroller, el, offsetTop: rect.top - scrollerTop };
+    }
+  }
+  return null;
+}
+
+function restoreScrollAnchor(anchor: { scroller: HTMLElement; el: HTMLElement; offsetTop: number } | null): void {
+  if (!anchor || !anchor.el.isConnected) return;
+  const scrollerTop = anchor.scroller.getBoundingClientRect().top;
+  const afterOffset = geometryTarget(anchor.el).getBoundingClientRect().top - scrollerTop;
+  const delta = afterOffset - anchor.offsetTop;
+  if (Math.abs(delta) >= 2) {
+    anchor.scroller.scrollTop = Math.max(0, anchor.scroller.scrollTop + delta);
+  }
 }
 
 function isAbortError(error: unknown): boolean {
@@ -153,8 +183,24 @@ export class TranslationQueueController {
   }
 
   private applySegmentState(segment: TranslatableSegment, state: SegmentRenderState, retryable = true): void {
+    const scroller = this.mode !== 'original' ? this.container.closest<HTMLElement>('.article-scroll') : null;
+    const scrollerTop = scroller ? scroller.getBoundingClientRect().top : 0;
+    const sourceRect = scroller ? geometryTarget(segment.sourceEl).getBoundingClientRect() : null;
+    const isAboveViewport = Boolean(
+      scroller && scroller.scrollTop > 0 && sourceRect && sourceRect.height > 0 && sourceRect.bottom < scrollerTop,
+    );
+    const beforeHostHeight = isAboveViewport ? segment.hostEl.getBoundingClientRect().height : 0;
+
     this.states.set(segment.id, state);
     renderSegmentTranslation(segment, state, this.mode, retryable ? (seg) => this.retrySegment(seg) : undefined);
+
+    if (isAboveViewport && scroller) {
+      const afterHostHeight = segment.hostEl.getBoundingClientRect().height;
+      const delta = afterHostHeight - beforeHostHeight;
+      if (Math.abs(delta) >= 1) {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+      }
+    }
   }
 
   private abortInFlight(): void {
@@ -354,11 +400,13 @@ export class TranslationQueueController {
 
   async setMode(nextMode: TranslationMode): Promise<void> {
     if (this.disposed) return;
+    const anchor = captureScrollAnchor(this.container);
     this.mode = nextMode;
 
     if (nextMode === 'original') {
       this.abortInFlight();
       setTranslationDisplayMode(this.container, this.segments, 'original');
+      restoreScrollAnchor(anchor);
       this.emitStats();
       return;
     }
@@ -370,6 +418,7 @@ export class TranslationQueueController {
         renderSegmentTranslation(seg, state, nextMode, (s) => this.retrySegment(s));
       }
     }
+    restoreScrollAnchor(anchor);
     if (this.deletePromise) {
       await this.deletePromise;
       if (this.disposed || this.mode === 'original') return;
@@ -412,6 +461,24 @@ export class TranslationQueueController {
     this.pendingTier.set(segment.id, 'visible');
     this.schedulePump();
     this.emitStats();
+  }
+
+  retryFailed(): void {
+    if (this.disposed || this.mode === 'original' || this.backgroundActive) return;
+    let queued = 0;
+    for (const seg of this.segments) {
+      if (this.states.get(seg.id)?.status !== 'error') continue;
+      if (seg.sourceText.length > MAX_TRANSLATE_ITEM_CHARS) continue;
+      this.applySegmentState(seg, { status: 'idle' });
+      this.pendingTier.set(seg.id, 'visible');
+      queued += 1;
+    }
+    if (queued > 0) {
+      this.lastError = null;
+      this.onForegroundProgress?.();
+      this.schedulePump();
+      this.emitStats();
+    }
   }
 
   async retranslate(): Promise<void> {

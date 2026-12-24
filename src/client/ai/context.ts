@@ -79,8 +79,13 @@ export function contextFromTextSelection(payload: SelectionPayload, docPath: str
   let sectionTitle = '';
   const anchor = payload.blockAnchor;
   if (docKind === 'markdown') {
-    const block = document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(payload.blockAnchor)}"]`);
-    surroundingText = collectSiblingContext(block);
+    const block = payload.blockAnchor
+      ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(payload.blockAnchor)}"]`)
+      : null;
+    const sibling = collectSiblingContext(block);
+    surroundingText = payload.surroundingText
+      ? [payload.surroundingText, sibling].filter(Boolean).join('\n\n').slice(0, MAX_CONTEXT_CHARS)
+      : sibling;
     sectionTitle = sectionTitleFor(block);
   } else if (docKind === 'pdf') {
     const match = /^page-(\d+)$/.exec(payload.blockAnchor);

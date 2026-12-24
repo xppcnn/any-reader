@@ -68,6 +68,7 @@ describe('renderAnswerHtml', () => {
     expect(html).toContain('class="katex"');
     expect(html).toContain('class="math-block"');
     expect(html).toContain('class="hljs language-js"');
+    expect(html).toContain('data-copy-ai-code');
     expect(html).toContain('&lt;');
     expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">安全链接</a>');
     expect(html).not.toContain('href="javascript:');
@@ -276,5 +277,104 @@ describe('AskPanel multi-turn & streaming UX', () => {
     expect(host.querySelectorAll('.ask-msg-user')).toHaveLength(1);
     expect(host.textContent).toContain('重试成功回答');
     expect(host.querySelector('.ask-error')).toBeNull();
+  });
+
+  it('supports saving document summaries to excerpts, shows truncation hint, and lets History search & resume turns', async () => {
+    const onSaveToExcerpt = vi.fn(async () => {});
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).startsWith('/api/qa')) {
+        return new Response(
+          JSON.stringify({
+            entries: [
+              {
+                id: 'qa-1',
+                docPath: 'book/long.md',
+                targetType: 'text',
+                blockAnchor: 'block-1',
+                startOffset: 0,
+                endOffset: 5,
+                quote: '关键原文片段',
+                assetKey: '',
+                question: '什么是 Raft？',
+                answer: '一种共识算法。',
+                createdAt: Date.now(),
+              },
+              {
+                id: 'qa-2',
+                docPath: 'book/long.md',
+                targetType: 'text',
+                blockAnchor: 'block-2',
+                startOffset: 0,
+                endOffset: 5,
+                quote: '另一段',
+                assetKey: '',
+                question: '什么是 Paxos？',
+                answer: '另一种共识算法。',
+                createdAt: Date.now(),
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return sseResponse(['这是全文总结内容']);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const longTarget = contextForFreeAsk('book/long.md', '长'.repeat(25000));
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    mountedRoot = createRoot(host);
+    await act(async () => {
+      mountedRoot!.render(
+        createElement(AskPanel, {
+          target: longTarget,
+          docPath: 'book/long.md',
+          onClose: vi.fn(),
+          onToast: vi.fn(),
+          onAutoSave: vi.fn(),
+          onSaveToExcerpt,
+        }),
+      );
+    });
+
+    // Truncation notice is visible for >24k docs
+    expect(host.textContent).toContain('2.4 万字');
+
+    // Run full-doc summary -> Save to excerpt button appears & transitions to 已存摘录
+    const summaryBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.includes('总结全文'))!;
+    await act(async () => {
+      summaryBtn.click();
+    });
+    const saveBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.includes('存到摘录'));
+    expect(saveBtn).not.toBeNull();
+    await act(async () => {
+      saveBtn!.click();
+    });
+    expect(onSaveToExcerpt).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('已存摘录');
+
+    // Open history -> search filters items -> quote is shown -> 继续追问 resumes in chat
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="本文问答历史"]')!.click();
+    });
+    expect(host.textContent).toContain('关键原文片段');
+    const searchInput = host.querySelector<HTMLInputElement>('input[aria-label="搜索问答历史"]')!;
+    expect(searchInput).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(searchInput, 'Raft');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelectorAll('.ask-history-item')).toHaveLength(1);
+
+    const resumeBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.includes('继续追问'))!;
+    expect(resumeBtn).not.toBeNull();
+    await act(async () => {
+      resumeBtn.click();
+    });
+    expect(host.querySelector('.ask-history')).toBeNull();
+    expect(host.textContent).toContain('什么是 Raft？');
+    expect(host.textContent).toContain('一种共识算法。');
   });
 });

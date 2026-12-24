@@ -72,10 +72,11 @@ export function useBilingualTranslation({
 }: UseBilingualTranslationOptions): {
   stats: TranslationStats;
   retranslate: () => Promise<void>;
+  retryFailed: () => void;
   startBackground: () => Promise<void>;
   cancelBackground: () => Promise<void>;
 } {
-  const effectiveBarOpen = barOpen ?? mode !== 'original';
+  const effectiveBarOpen = Boolean(barOpen || mode !== 'original');
   const [baseStats, setBaseStats] = useState<TranslationStats>(EMPTY_TRANSLATION_STATS);
   const [backgroundJob, setBackgroundJob] = useState<TranslationJobSummary | null>(null);
   const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
@@ -93,6 +94,7 @@ export function useBilingualTranslation({
   const backgroundJobRef = useRef<TranslationJobSummary | null>(backgroundJob);
   backgroundJobRef.current = backgroundJob;
   const lastSeenDoneRef = useRef(0);
+  const lastSyncSinceRef = useRef<number | undefined>(undefined);
   const jobSubmittingRef = useRef(false);
 
   const visibleJob = useMemo(() => {
@@ -126,6 +128,7 @@ export function useBilingualTranslation({
     jobSubmittingRef.current = false;
     setJobNotice(null);
     lastSeenDoneRef.current = 0;
+    lastSyncSinceRef.current = undefined;
 
     if (!container || !enabled) {
       controllerRef.current?.dispose();
@@ -200,7 +203,7 @@ export function useBilingualTranslation({
           if (visibleIds.length > 0) controller.markIntersecting(visibleIds, 'visible');
           if (prefetchIds.length > 0) controller.markIntersecting(prefetchIds, 'prefetch');
         },
-        { root: scroller ?? null, rootMargin: '250px 0px 800px 0px', threshold: 0 },
+        { root: scroller ?? null, rootMargin: '0px 0px 800px 0px', threshold: 0 },
       );
       for (const seg of segments) observer.observe(seg.sourceEl);
     }
@@ -245,6 +248,7 @@ export function useBilingualTranslation({
             const cache = await fetchDocTranslations(docPath, ac.signal);
             if (cancelled) return;
             controller.mergeTranslations(cache.items);
+            if (typeof cache.serverTime === 'number') lastSyncSinceRef.current = cache.serverTime;
           } catch (cacheErr: unknown) {
             if (cancelled || isAbortError(cacheErr)) return;
             if (cacheErr instanceof ApiRequestError && cacheErr.status === 401) {
@@ -342,9 +346,11 @@ export function useBilingualTranslation({
         const progressAdvanced = job.doneCount > lastSeenDoneRef.current;
         if (progressAdvanced || !active) {
           try {
-            const cache = await fetchDocTranslations(docPath, nextAc.signal);
+            const since = active ? lastSyncSinceRef.current : undefined;
+            const cache = await fetchDocTranslations(docPath, nextAc.signal, since);
             if (!stopped) {
               controller.mergeTranslations(cache.items);
+              if (typeof cache.serverTime === 'number') lastSyncSinceRef.current = cache.serverTime;
               lastSeenDoneRef.current = job.doneCount;
             }
           } catch (cacheErr: unknown) {
@@ -360,7 +366,8 @@ export function useBilingualTranslation({
         }
         setBackgroundJob(job);
         if (!active) {
-          controller.setBackgroundActive(false);
+          const snapshot = controller.getStats();
+          controller.setBackgroundActive(false, { resumeForeground: snapshot.done < snapshot.total });
           return;
         }
         scheduleNext();
@@ -404,8 +411,14 @@ export function useBilingualTranslation({
     setDismissedJobId(null);
     setJobNotice(null);
     lastSeenDoneRef.current = 0;
+    lastSyncSinceRef.current = undefined;
     controllerRef.current?.setBackgroundActive(false);
     await controllerRef.current?.retranslate();
+  }, []);
+
+  const retryFailed = useCallback(() => {
+    setJobNotice(null);
+    controllerRef.current?.retryFailed();
   }, []);
 
   const startBackground = useCallback(async () => {
@@ -496,5 +509,5 @@ export function useBilingualTranslation({
     }
   }, []);
 
-  return { stats, retranslate, startBackground, cancelBackground };
+  return { stats, retranslate, retryFailed, startBackground, cancelBackground };
 }

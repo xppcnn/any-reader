@@ -33,7 +33,7 @@ const MAX_CACHED_ROWS = 2000;
 const HASH_LOOKUP_CHUNK_SIZE = 80;
 
 const SYSTEM_PROMPT = [
-  '你是技术文档英译中专家。请将输入 JSON 数组中的英文技术文档片段翻译为自然、准确、流畅的简体中文。',
+  '你是技术文档翻译专家。请将输入 JSON 数组中的外文（英文/日文/韩文等）技术文档片段翻译为自然、准确、流畅的简体中文。',
   '规则：',
   '1. 保留常见英文技术专有名词与缩写（如 API、Worker、React、DOM、HTTP、SQLite、TypeScript、Markdown 等）。',
   '2. 必须原样保留所有双花括号占位符（如 {{C0}}、{{M1}}）及其精确编号，不得翻译、删改或拆开。',
@@ -251,18 +251,35 @@ export async function callUpstreamTranslate(
   return { ok: true, translated: parseUpstreamTranslations(rawContent, sourceById) };
 }
 
-async function listDocTranslations(db: D1Database, docPath: string, targetLang: string): Promise<Record<string, string>> {
-  const res = await db
-    .prepare(
-      'SELECT content_hash, translated FROM translations WHERE doc_path = ? AND target_lang = ? AND prompt_version = ? LIMIT ?',
-    )
-    .bind(docPath, targetLang, TRANSLATION_PROMPT_VERSION, MAX_CACHED_ROWS)
-    .all<{ content_hash: string; translated: string }>();
+async function listDocTranslations(
+  db: D1Database,
+  docPath: string,
+  targetLang: string,
+  since?: number,
+): Promise<{ items: Record<string, string>; serverTime: number }> {
+  const res =
+    typeof since === 'number' && Number.isFinite(since) && since > 0
+      ? await db
+          .prepare(
+            'SELECT content_hash, translated, updated_at FROM translations WHERE doc_path = ? AND target_lang = ? AND prompt_version = ? AND updated_at >= ? LIMIT ?',
+          )
+          .bind(docPath, targetLang, TRANSLATION_PROMPT_VERSION, Math.floor(since), MAX_CACHED_ROWS)
+          .all<{ content_hash: string; translated: string; updated_at?: number }>()
+      : await db
+          .prepare(
+            'SELECT content_hash, translated, updated_at FROM translations WHERE doc_path = ? AND target_lang = ? AND prompt_version = ? LIMIT ?',
+          )
+          .bind(docPath, targetLang, TRANSLATION_PROMPT_VERSION, MAX_CACHED_ROWS)
+          .all<{ content_hash: string; translated: string; updated_at?: number }>();
   const items: Record<string, string> = {};
+  let maxUpdatedAt = 0;
   for (const row of res.results ?? []) {
     items[row.content_hash] = row.translated;
+    if (typeof row.updated_at === 'number' && row.updated_at > maxUpdatedAt) {
+      maxUpdatedAt = row.updated_at;
+    }
   }
-  return items;
+  return { items, serverTime: maxUpdatedAt > 0 ? maxUpdatedAt : Date.now() };
 }
 
 export async function findCachedHashes(
@@ -325,8 +342,11 @@ export function registerTranslationRoutes(app: Hono<{ Bindings: Env }>): void {
     if (!isValidKey(docPath)) return c.json({ error: '非法文件路径' }, 400);
     const lang = c.req.query('lang') ?? TRANSLATION_TARGET_LANG;
     if (lang !== TRANSLATION_TARGET_LANG) return c.json({ error: '当前仅支持英译中（zh）' }, 400);
-    const items = await listDocTranslations(c.env.DB, docPath, lang);
-    return c.json({ items, promptVersion: TRANSLATION_PROMPT_VERSION });
+    const rawSince = c.req.query('since');
+    const parsedSince = rawSince ? Number(rawSince) : undefined;
+    const since = typeof parsedSince === 'number' && Number.isFinite(parsedSince) && parsedSince > 0 ? parsedSince : undefined;
+    const { items, serverTime } = await listDocTranslations(c.env.DB, docPath, lang, since);
+    return c.json({ items, promptVersion: TRANSLATION_PROMPT_VERSION, serverTime });
   });
 
   app.post('/api/translations/batch', requireOwner, async (c) => {

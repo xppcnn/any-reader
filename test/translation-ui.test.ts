@@ -311,4 +311,60 @@ describe('TranslationBar & TopBar translate controls', () => {
     expect(trNodes[2]!.scrollIntoView).toHaveBeenCalledTimes(1);
     expect(headings[2]!.scrollIntoView).not.toHaveBeenCalled();
   });
+
+  it('shows active indicator on TopBar translate button even when bar is collapsed (translateActive=true, translateOpen=false)', () => {
+    const host = mount(
+      createElement(TopBar, {
+        mode: 'reader',
+        docPath: 'clips/blog.md',
+        fontSize: 'md',
+        tocOpen: false,
+        onToggleSidebar: vi.fn(),
+        onChangeFontSize: vi.fn(),
+        onToggleToc: vi.fn(),
+        onOpenSettings: vi.fn(),
+        onOpenShelf: vi.fn(),
+        onOpenBook: vi.fn(),
+        translateOpen: false,
+        translateActive: true,
+        onToggleTranslate: vi.fn(),
+      }),
+    );
+
+    const btn = host.querySelector<HTMLButtonElement>('button[aria-label="中英对照翻译"]')!;
+    expect(btn.classList.contains('is-tr-active')).toBe(true);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('requires two-step confirmation for retranslate, offers 重试失败 when failed > 0, and labels >300-segment jobs clearly', () => {
+    const onRetranslate = vi.fn();
+    const onRetryFailed = vi.fn();
+    const host = mount(
+      createElement(TranslationBar, {
+        mode: 'bilingual',
+        stats: { total: 420, done: 10, loading: 0, failed: 3, busy: false, cacheLoaded: true, error: null },
+        onChangeMode: vi.fn(),
+        onRetranslate,
+        onRetryFailed,
+        onStartBackground: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+
+    expect(host.querySelector('button[aria-label="后台翻全篇"]')?.textContent).toContain('300');
+
+    const retryBtn = host.querySelector<HTMLButtonElement>('button[aria-label="重试失败段落"]');
+    expect(retryBtn).not.toBeNull();
+    act(() => retryBtn!.click());
+    expect(onRetryFailed).toHaveBeenCalledTimes(1);
+
+    // First click arms confirmation; second click executes retranslate
+    const retranslateBtn = host.querySelector<HTMLButtonElement>('button[aria-label="重新翻译本篇"]')!;
+    act(() => retranslateBtn.click());
+    expect(onRetranslate).not.toHaveBeenCalled();
+    const confirmBtn = host.querySelector<HTMLButtonElement>('button[aria-label="确认重新翻译本篇"]');
+    expect(confirmBtn).not.toBeNull();
+    act(() => confirmBtn!.click());
+    expect(onRetranslate).toHaveBeenCalledTimes(1);
+  });
 });

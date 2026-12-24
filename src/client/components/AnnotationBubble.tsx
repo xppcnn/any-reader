@@ -24,11 +24,27 @@ export function AnnotationBubble({
 }: AnnotationBubbleProps) {
   const [note, setNote] = useState(annotation.note);
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     setNote(annotation.note);
     setSaving(false);
+    setConfirmDelete(false);
   }, [annotation.id, annotation.note]);
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const timer = window.setTimeout(() => setConfirmDelete(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDelete]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const save = async () => {
     if (saving) return;
@@ -93,16 +109,38 @@ export function AnnotationBubble({
       <textarea
         className="annotation-bubble-input"
         aria-label="摘录笔记"
-        placeholder="写一句笔记（可选）"
+        placeholder="写一句笔记（可选，⌘+Enter 保存）"
         rows={2}
         value={note}
         onChange={(event) => setNote(event.target.value)}
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+            event.preventDefault();
+            void save();
+          }
+        }}
       />
       <div className="annotation-bubble-actions">
-        <button className="btn-ghost annotation-delete-btn" type="button" onClick={() => void remove()} disabled={saving}>
-          <Trash2 size={14} aria-hidden="true" />
-          删除
-        </button>
+        {confirmDelete ? (
+          <button
+            className="btn-ghost annotation-delete-btn is-confirm"
+            type="button"
+            onClick={() => void remove()}
+            disabled={saving}
+          >
+            确认删除
+          </button>
+        ) : (
+          <button
+            className="btn-ghost annotation-delete-btn"
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+            disabled={saving}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            删除
+          </button>
+        )}
         <span style={{ flex: 1 }} />
         <button className="btn-primary annotation-save-btn" type="button" onClick={() => void save()} disabled={saving}>
           {saving ? '保存中…' : '保存笔记'}

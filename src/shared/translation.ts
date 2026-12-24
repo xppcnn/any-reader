@@ -72,13 +72,17 @@ export interface TranslateBatchResponse {
 export interface TranslationsGetResponse {
   items: Record<string, string>;
   promptVersion: number;
+  serverTime?: number;
 }
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const PLACEHOLDER_RE = /\{\{[CM]\d+\}\}/g;
 const URL_RE = /https?:\/\/\S+/gi;
 const HAN_RE = /\p{Script=Han}/gu;
+const KANA_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+const HANGUL_RE = /\p{Script=Hangul}/gu;
 const LATIN_RE = /[A-Za-z]/g;
+const LATIN_WORD_RE = /[A-Za-z]+/g;
 
 /** Normalizes source text before hashing and translating so trivial whitespace changes keep cache hits. */
 export function normalizeTranslationSource(text: string): string {
@@ -107,8 +111,8 @@ export function hashTranslationSource(text: string): string {
 }
 
 /**
- * Returns true when a normalized segment contains enough English prose for EN->ZH translation.
- * Skips pure Chinese paragraphs, code-only placeholders, bare URLs, numbers, and symbols.
+ * Returns true when a normalized segment contains enough foreign prose (EN / JP / KR) for translation to ZH.
+ * Skips pure Chinese paragraphs, Chinese technical prose with embedded English terms, code-only placeholders, URLs, and numbers.
  */
 export function shouldTranslateEnToZh(text: string): boolean {
   const stripped = normalizeTranslationSource(text)
@@ -116,14 +120,20 @@ export function shouldTranslateEnToZh(text: string): boolean {
     .replace(URL_RE, ' ')
     .trim();
   if (!stripped) return false;
-  const latinMatches = stripped.match(LATIN_RE);
-  const latinCount = latinMatches ? latinMatches.length : 0;
+
+  const kanaCount = stripped.match(KANA_RE)?.length ?? 0;
+  const hangulCount = stripped.match(HANGUL_RE)?.length ?? 0;
+  if (kanaCount >= 2 || hangulCount >= 2) return true;
+
+  const latinCount = stripped.match(LATIN_RE)?.length ?? 0;
   if (latinCount < 2) return false;
-  const hanMatches = stripped.match(HAN_RE);
-  const hanCount = hanMatches ? hanMatches.length : 0;
-  const letterTotal = latinCount + hanCount;
-  if (letterTotal === 0) return false;
-  // Treat prose with >= 40% Han characters (counting each Han char as 2 Latin-equivalent weight) as already Chinese.
+  const hanCount = stripped.match(HAN_RE)?.length ?? 0;
+  if (hanCount === 0) return true;
+
+  // Chinese technical prose often embeds long English identifiers/acronyms (e.g. "React Server Components 在 SSR 时的 hydration 机制").
+  const latinWords = stripped.match(LATIN_WORD_RE)?.length ?? 0;
+  if (hanCount >= 3 && hanCount / (hanCount + latinWords) >= 0.35) return false;
+
   const hanRatio = (hanCount * 2) / (latinCount + hanCount * 2);
   return hanRatio < 0.4;
 }

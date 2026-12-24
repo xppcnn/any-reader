@@ -132,7 +132,7 @@ export function SelectionActionBar({
       const textHost = interactive
         ? null
         : element?.closest(
-            '.md-content :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, pre, figcaption), .plain-code, .textLayer',
+            '.md-content :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, pre, figcaption, [data-bilingual-tr]), .plain-code, .textLayer',
           );
       if (!textHost) {
         window.getSelection()?.removeAllRanges();
@@ -227,26 +227,30 @@ export function SelectionActionBar({
       onMouseDown={(event) => event.preventDefault()}
       onPointerDown={(event) => event.preventDefault()}
     >
-      <button type="button" className="selection-bar-btn" onClick={() => void handleCollect()} disabled={busy}>
-        <Highlighter size={16} aria-hidden="true" />
-        {busy ? '收藏中…' : '收藏'}
-      </button>
-      <div className="selection-bar-colors" role="group" aria-label="高亮颜色">
-        {ANNOTATION_COLORS.map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            className={`highlight-color-dot color-${item.value}${preferredColor === item.value ? ' is-active' : ''}`}
-            aria-label={`${item.label}高亮`}
-            title={`${item.label}高亮`}
-            disabled={busy}
-            onClick={() => void handleCollect(item.value)}
-          />
-        ))}
-      </div>
+      {info.canCollect ? (
+        <>
+          <button type="button" className="selection-bar-btn" onClick={() => void handleCollect()} disabled={busy}>
+            <Highlighter size={16} aria-hidden="true" />
+            {busy ? '收藏中…' : '收藏'}
+          </button>
+          <div className="selection-bar-colors" role="group" aria-label="高亮颜色">
+            {ANNOTATION_COLORS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`highlight-color-dot color-${item.value}${preferredColor === item.value ? ' is-active' : ''}`}
+                aria-label={`${item.label}高亮`}
+                title={`${item.label}高亮`}
+                disabled={busy}
+                onClick={() => void handleCollect(item.value)}
+              />
+            ))}
+          </div>
+        </>
+      ) : null}
       {askEnabled && onAsk ? (
         <>
-          <span className="selection-bar-sep" aria-hidden="true" />
+          {info.canCollect ? <span className="selection-bar-sep" aria-hidden="true" /> : null}
           <button
             type="button"
             className="selection-bar-btn selection-bar-ask"
@@ -261,7 +265,7 @@ export function SelectionActionBar({
           </button>
         </>
       ) : null}
-      <span className="selection-bar-sep" aria-hidden="true" />
+      {info.canCollect || (askEnabled && onAsk) ? <span className="selection-bar-sep" aria-hidden="true" /> : null}
       <button type="button" className="selection-bar-btn" onClick={handleCopy}>
         <Copy size={16} aria-hidden="true" />
         复制

@@ -44,8 +44,13 @@ async function readError(res: Response): Promise<string> {
   return payload.error ?? `翻译请求失败（${res.status}）`;
 }
 
-export async function fetchDocTranslations(docPath: string, signal?: AbortSignal): Promise<TranslationsGetResponse> {
-  const url = `/api/translations?path=${encodeURIComponent(docPath)}&lang=${TRANSLATION_TARGET_LANG}`;
+export async function fetchDocTranslations(
+  docPath: string,
+  signal?: AbortSignal,
+  since?: number,
+): Promise<TranslationsGetResponse> {
+  const sincePart = typeof since === 'number' && Number.isFinite(since) && since > 0 ? `&since=${Math.floor(since)}` : '';
+  const url = `/api/translations?path=${encodeURIComponent(docPath)}&lang=${TRANSLATION_TARGET_LANG}${sincePart}`;
   const res = await fetch(url, { credentials: 'same-origin', signal });
   if (!res.ok) throw new ApiRequestError(await readError(res), res.status);
   return (await res.json()) as TranslationsGetResponse;

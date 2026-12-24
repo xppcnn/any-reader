@@ -8,6 +8,7 @@ import { applyAnnotationHighlights } from '../src/client/annotations/highlight';
 import { boundaryOffset, readSelection } from '../src/client/annotations/selection';
 import { AnnotationBubble } from '../src/client/components/AnnotationBubble';
 import { AnnotationsPanel } from '../src/client/components/AnnotationsPanel';
+import { MdViewer } from '../src/client/viewers/MdViewer';
 import { applySearchHighlights } from '../src/client/pdf/search';
 import { applyTextMarks, clearTextMarks } from '../src/client/text-marks';
 import type { Annotation } from '../src/shared/types';
@@ -187,14 +188,18 @@ describe('readSelection', () => {
     expect(info?.payload.suffix.startsWith(' 是同一个')).toBe(true);
   });
 
-  it('ignores selections crossing markdown blocks', () => {
+  it('allows cross-block markdown selections for copy/AI with canCollect=false', () => {
     document.body.innerHTML =
       '<div class="md-content"><p data-block-id="block-0">第一段文字</p><p data-block-id="block-1">第二段文字</p></div>';
     const paragraphs = document.querySelectorAll('p');
     const first = textNodes(paragraphs[0]!)[0]!;
     const second = textNodes(paragraphs[1]!)[0]!;
     selectText(first, 2, second, 3);
-    expect(readSelection('markdown')).toBeNull();
+    const info = readSelection('markdown');
+    expect(info).not.toBeNull();
+    expect(info?.canCollect).toBe(false);
+    expect(info?.payload.quote).toContain('段文字');
+    expect(info?.payload.quote).toContain('第二段');
   });
 
   it('reads PDF text layer selections with page anchors', () => {
@@ -360,6 +365,92 @@ describe('3-color highlight controls', () => {
     const cards = host.querySelectorAll('.annotation-card');
     expect(cards).toHaveLength(1);
     expect(cards[0]?.textContent).toContain('绿色引文');
+
+    act(() => root.unmount());
+  });
+});
+
+describe('Orphan highlight fallback and annotation management UX', () => {
+  it('relocates an orphan highlight across blocks when paragraphs are inserted above it and marks data-has-annotation', () => {
+    const unresolvedSpy = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    const movedAnn = makeAnnotation({
+      id: 'moved-1',
+      blockAnchor: 'block-0',
+      startOffset: 0,
+      endOffset: 6,
+      quote: '核心设计原则',
+      prefix: '系统的',
+      suffix: '非常简单',
+    });
+
+    act(() => {
+      root.render(
+        createElement(MdViewer, {
+          docPath: 'book/ch1.md',
+          content: '顶部新插入的一段前言。\n\n系统的核心设计原则非常简单。',
+          theme: 'light',
+          annotations: [movedAnn],
+          onOpenDoc: vi.fn(),
+          onUnresolved: unresolvedSpy,
+        }),
+      );
+    });
+
+    const mark = host.querySelector<HTMLElement>('mark.reader-highlight[data-annotation-id="moved-1"]');
+    expect(mark?.textContent).toBe('核心设计原则');
+    expect(mark?.closest('[data-block-id]')?.getAttribute('data-has-annotation')).toBe('1');
+    const lastUnresolved = unresolvedSpy.mock.calls.at(-1)?.[0] as Set<string> | undefined;
+    expect(lastUnresolved?.has('moved-1')).toBe(false);
+
+    act(() => root.unmount());
+  });
+
+  it('renders saved Q&A in AnnotationsPanel, requires two-step delete confirm, and disables jump on unresolved cards', () => {
+    const onDelete = vi.fn();
+    const onJump = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    act(() => {
+      root.render(
+        createElement(AnnotationsPanel, {
+          annotations: [
+            makeAnnotation({
+              id: 'a1',
+              quote: '已保存问答引文',
+              qa: [{ question: '这是什么模式？', answer: '这是观察者模式。' }],
+            }),
+            makeAnnotation({ id: 'a2', quote: '已失配原文' }),
+          ],
+          unresolvedIds: new Set(['a2']),
+          onJump,
+          onUpdateNote: vi.fn(),
+          onDelete,
+        }),
+      );
+    });
+
+    expect(host.textContent).toContain('这是什么模式？');
+    expect(host.textContent).toContain('这是观察者模式。');
+    expect(host.querySelector('button[aria-label="复制本文摘录"]')).not.toBeNull();
+
+    // Two-step delete confirm on first card
+    const delBtn = host.querySelector<HTMLButtonElement>('button[aria-label="删除摘录"]')!;
+    act(() => delBtn.click());
+    expect(onDelete).not.toHaveBeenCalled();
+    const confirmBtn = host.querySelector<HTMLButtonElement>('button[aria-label="确认删除摘录"]')!;
+    expect(confirmBtn).not.toBeNull();
+    act(() => confirmBtn.click());
+    expect(onDelete).toHaveBeenCalledWith('a1');
+
+    // Unresolved card disables jump button
+    const jumpBtns = Array.from(host.querySelectorAll<HTMLButtonElement>('.annotation-jump-btn'));
+    expect(jumpBtns[1]?.disabled).toBe(true);
 
     act(() => root.unmount());
   });

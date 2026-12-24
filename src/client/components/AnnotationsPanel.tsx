@@ -1,7 +1,8 @@
-import { Highlighter, Image as ImageIcon, Pencil, PanelRight, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Check, Copy, Download, Highlighter, Image as ImageIcon, Pencil, PanelRight, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Annotation, AnnotationColor } from '../../shared/types';
 import { ANNOTATION_COLORS } from '../annotations/colors';
+import { buildAnnotationsMarkdown } from '../annotations/export';
 import { AnnotationThumb } from './AnnotationThumb';
 
 export interface AnnotationsPanelProps {
@@ -41,6 +42,14 @@ function AnnotationCard({ annotation, unresolved, onJump, onUpdateNote, onDelete
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(annotation.note);
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copiedQuote, setCopiedQuote] = useState(false);
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const timer = window.setTimeout(() => setConfirmDelete(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDelete]);
 
   const save = async () => {
     if (busy) return;
@@ -59,9 +68,18 @@ function AnnotationCard({ annotation, unresolved, onJump, onUpdateNote, onDelete
     try {
       await onDelete(annotation.id);
       setEditing(false);
+      setConfirmDelete(false);
     } finally {
       setBusy(false);
     }
+  };
+
+  const copyQuote = () => {
+    const text = annotation.quote || annotation.assetKey;
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopiedQuote(true);
+    window.setTimeout(() => setCopiedQuote(false), 1500);
   };
 
   const isImageKind = annotation.targetType !== 'text';
@@ -78,7 +96,13 @@ function AnnotationCard({ annotation, unresolved, onJump, onUpdateNote, onDelete
         <span className="annotation-time">{shortTime(annotation.createdAt)}</span>
       </div>
       <AnnotationThumb annotation={annotation} onJump={() => onJump(annotation)} />
-      <button type="button" className="annotation-card-quote" onClick={() => onJump(annotation)} title="定位到原文">
+      <button
+        type="button"
+        className="annotation-card-quote"
+        disabled={unresolved}
+        onClick={() => onJump(annotation)}
+        title={unresolved ? '原文已变更，无法定位' : '定位到原文'}
+      >
         {annotation.quote || annotation.assetKey || '（无原文）'}
       </button>
       {editing ? (
@@ -103,6 +127,19 @@ function AnnotationCard({ annotation, unresolved, onJump, onUpdateNote, onDelete
       ) : annotation.note ? (
         <p className="annotation-note">{annotation.note}</p>
       ) : null}
+      {annotation.qa.length > 0 ? (
+        <details className="annotation-qa-details">
+          <summary>含 AI 问答 · {annotation.qa.length} 轮</summary>
+          <div className="annotation-qa-items">
+            {annotation.qa.map((turn, idx) => (
+              <div className="annotation-qa-turn" key={idx}>
+                <div className="annotation-qa-q">问：{turn.question}</div>
+                <div className="annotation-qa-a">{turn.answer}</div>
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
       <div className="annotation-card-actions">
         <button
           type="button"
@@ -116,13 +153,44 @@ function AnnotationCard({ annotation, unresolved, onJump, onUpdateNote, onDelete
         >
           <Pencil size={14} aria-hidden="true" />
         </button>
-        <button type="button" className="icon-btn" aria-label="删除摘录" title="删除摘录" onClick={() => void remove()} disabled={busy}>
-          <Trash2 size={14} aria-hidden="true" />
-        </button>
+        {confirmDelete ? (
+          <button
+            type="button"
+            className="annotation-confirm-del"
+            aria-label="确认删除摘录"
+            disabled={busy}
+            onClick={() => void remove()}
+          >
+            确认删除
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="删除摘录"
+            title="删除摘录"
+            disabled={busy}
+            onClick={() => setConfirmDelete(true)}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+          </button>
+        )}
         <span style={{ flex: 1 }} />
-        <button type="button" className="annotation-jump-btn" onClick={() => onJump(annotation)}>
-          定位原文
-        </button>
+        {unresolved ? (
+          <>
+            <button type="button" className="btn-ghost annotation-copy-btn" onClick={copyQuote}>
+              {copiedQuote ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+              {copiedQuote ? '已复制' : '复制原文'}
+            </button>
+            <button type="button" className="annotation-jump-btn" disabled>
+              无法定位
+            </button>
+          </>
+        ) : (
+          <button type="button" className="annotation-jump-btn" onClick={() => onJump(annotation)}>
+            定位原文
+          </button>
+        )}
       </div>
     </article>
   );
@@ -138,6 +206,8 @@ export function AnnotationsPanel({
   onClose,
 }: AnnotationsPanelProps) {
   const [colorFilter, setColorFilter] = useState<AnnotationColor | 'all'>('all');
+  const [copiedAll, setCopiedAll] = useState(false);
+
   const hasTextAnnotations = useMemo(
     () => annotations.some((annotation) => annotation.targetType === 'text'),
     [annotations],
@@ -147,31 +217,80 @@ export function AnnotationsPanel({
     return annotations.filter((item) => item.targetType === 'text' && item.color === colorFilter);
   }, [annotations, colorFilter]);
 
+  const handleCopyDocMarkdown = () => {
+    if (filtered.length === 0) return;
+    const md = buildAnnotationsMarkdown(filtered);
+    void navigator.clipboard?.writeText(md).catch(() => undefined);
+    setCopiedAll(true);
+    window.setTimeout(() => setCopiedAll(false), 1500);
+  };
+
+  const handleExportDocMarkdown = () => {
+    if (filtered.length === 0) return;
+    const md = buildAnnotationsMarkdown(filtered);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const date = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `any-reader-annotations-${date}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const body = (
     <nav className="toc-body annotations-body" aria-label="本文摘录">
-      {hasTextAnnotations ? (
-        <div className="annotation-color-filters" role="group" aria-label="按高亮颜色筛选">
-          <button
-            type="button"
-            className={`annotation-filter-chip${colorFilter === 'all' ? ' is-active' : ''}`}
-            aria-pressed={colorFilter === 'all'}
-            onClick={() => setColorFilter('all')}
-          >
-            全部
-          </button>
-          {ANNOTATION_COLORS.map((item) => (
+      {annotations.length > 0 ? (
+        <div className="annotation-panel-bar">
+          {hasTextAnnotations ? (
+            <div className="annotation-color-filters" role="group" aria-label="按高亮颜色筛选">
+              <button
+                type="button"
+                className={`annotation-filter-chip${colorFilter === 'all' ? ' is-active' : ''}`}
+                aria-pressed={colorFilter === 'all'}
+                onClick={() => setColorFilter('all')}
+              >
+                全部
+              </button>
+              {ANNOTATION_COLORS.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  className={`annotation-filter-chip${colorFilter === item.value ? ' is-active' : ''}`}
+                  aria-label={`仅看${item.label}高亮`}
+                  aria-pressed={colorFilter === item.value}
+                  onClick={() => setColorFilter((prev) => (prev === item.value ? 'all' : item.value))}
+                >
+                  <span className={`annotation-color-badge color-${item.value}`} aria-hidden="true" />
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="annotation-panel-export">
             <button
-              key={item.value}
               type="button"
-              className={`annotation-filter-chip${colorFilter === item.value ? ' is-active' : ''}`}
-              aria-label={`仅看${item.label}高亮`}
-              aria-pressed={colorFilter === item.value}
-              onClick={() => setColorFilter((prev) => (prev === item.value ? 'all' : item.value))}
+              className="btn-ghost annotation-export-btn"
+              aria-label="复制本文摘录"
+              disabled={filtered.length === 0}
+              onClick={handleCopyDocMarkdown}
             >
-              <span className={`annotation-color-badge color-${item.value}`} aria-hidden="true" />
-              {item.label}
+              {copiedAll ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+              {copiedAll ? '已复制' : '复制 MD'}
             </button>
-          ))}
+            <button
+              type="button"
+              className="btn-ghost annotation-export-btn"
+              aria-label="导出本文摘录"
+              disabled={filtered.length === 0}
+              onClick={handleExportDocMarkdown}
+            >
+              <Download size={13} aria-hidden="true" />
+              导出
+            </button>
+          </div>
         </div>
       ) : null}
       {annotations.length === 0 ? (

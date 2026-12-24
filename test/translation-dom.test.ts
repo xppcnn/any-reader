@@ -125,16 +125,20 @@ describe('DOM segment extraction and safe translation rendering', () => {
       .join('');
     expect(highlighted).toBe('R2 storage');
 
-    // Selecting inside a .md-tr translation block must return null (ignored by SelectionActionBar).
+    // Selecting inside a .md-tr translation block returns canCollect=false (for Copy / Ask AI) with paired original context.
     const trNode = content.querySelector<HTMLElement>('[data-bilingual-tr]')!;
     const trText = trNode.firstChild!;
     const sel = window.getSelection()!;
-    const badRange = document.createRange();
-    badRange.setStart(trText, 0);
-    badRange.setEnd(trText, 4);
+    const trRange = document.createRange();
+    trRange.setStart(trText, 0);
+    trRange.setEnd(trText, 4);
     sel.removeAllRanges();
-    sel.addRange(badRange);
-    expect(readSelection('markdown')).toBeNull();
+    sel.addRange(trRange);
+    const trInfo = readSelection('markdown');
+    expect(trInfo).not.toBeNull();
+    expect(trInfo?.canCollect).toBe(false);
+    expect(trInfo?.payload.quote).toBe('中文译文');
+    expect(trInfo?.payload.surroundingText).toContain('Understanding Workers');
 
     // Selecting text inside the NESTED <li> (which comes AFTER the first <li>'s .md-tr node)
     // must still produce the exact same offset as before translation was mounted.

@@ -10,6 +10,7 @@ export interface SelectionPayload {
   quote: string;
   prefix: string;
   suffix: string;
+  surroundingText?: string;
 }
 
 export interface SelectionRect {
@@ -23,6 +24,7 @@ export interface SelectionRect {
 export interface SelectionInfo {
   payload: SelectionPayload;
   rect: SelectionRect;
+  canCollect: boolean;
 }
 
 function elementFor(node: Node): Element | null {
@@ -99,6 +101,52 @@ export function resolveSelectionRoot(
   return { root, blockAnchor: 'text' };
 }
 
+function readFallbackMarkdownSelection(selection: Selection, range: Range): SelectionInfo | null {
+  const startEl = elementFor(range.startContainer);
+  const endEl = elementFor(range.endContainer);
+  if (!startEl || !endEl) return null;
+  const startContent = startEl.closest('.md-content');
+  const endContent = endEl.closest('.md-content');
+  if (!startContent || startContent !== endContent) return null;
+
+  const quote = selection.toString().replace(/\s+/g, ' ').trim();
+  if (quote.length < 2 || quote.length > 4000) return null;
+
+  const trHost = startEl.closest<HTMLElement>('[data-bilingual-tr]') ?? endEl.closest<HTMLElement>('[data-bilingual-tr]');
+  let blockAnchor = '';
+  let surroundingText: string | undefined;
+
+  if (trHost) {
+    const trFor = trHost.getAttribute('data-tr-for') ?? '';
+    const pairedBlock =
+      (trFor ? startContent.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(trFor)}"]`) : null) ??
+      (trHost.previousElementSibling instanceof HTMLElement ? trHost.previousElementSibling : null);
+    blockAnchor = pairedBlock?.getAttribute('data-block-id') ?? trFor;
+    const origText = pairedBlock ? containerText(pairedBlock).replace(/\s+/g, ' ').trim() : '';
+    const trText = (trHost.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const parts = [origText ? `对应原文：${origText}` : '', trText ? `译文段落：${trText}` : ''].filter(Boolean);
+    if (parts.length > 0) surroundingText = parts.join('\n').slice(0, 1800);
+  } else {
+    const startBlock = startEl.closest<HTMLElement>('.md-content [data-block-id]');
+    blockAnchor = startBlock?.getAttribute('data-block-id') ?? '';
+  }
+
+  return {
+    payload: {
+      targetType: 'text',
+      blockAnchor,
+      startOffset: 0,
+      endOffset: 0,
+      quote,
+      prefix: '',
+      suffix: '',
+      surroundingText,
+    },
+    rect: selectionRect(range),
+    canCollect: false,
+  };
+}
+
 /** Reads the current window selection inside a viewer and returns an annotation payload. */
 export function readSelection(docKind: ProgressKind): SelectionInfo | null {
   if (typeof window === 'undefined') return null;
@@ -107,7 +155,9 @@ export function readSelection(docKind: ProgressKind): SelectionInfo | null {
   const range = selection.getRangeAt(0);
   if (range.collapsed) return null;
   const resolved = resolveSelectionRoot(docKind, range);
-  if (!resolved) return null;
+  if (!resolved) {
+    return docKind === 'markdown' ? readFallbackMarkdownSelection(selection, range) : null;
+  }
 
   const fullText = containerText(resolved.root);
   let start = boundaryOffset(resolved.root, range.startContainer, range.startOffset);
@@ -135,6 +185,7 @@ export function readSelection(docKind: ProgressKind): SelectionInfo | null {
       suffix: anchor.suffix,
     },
     rect,
+    canCollect: true,
   };
 }
 

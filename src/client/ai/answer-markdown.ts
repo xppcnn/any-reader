@@ -21,13 +21,18 @@ answerMd.renderer.rules.fence = (tokens, idx) => {
   if (!token) return '';
   const info = token.info ? token.info.trim() : '';
   const language = (info.split(/\s+/)[0] ?? '').toLowerCase();
+  const label = escapeHtml(language || 'code');
   const content = token.content.replace(/\n$/, '');
   const highlighted = hasLanguage(language) ? highlightCode(content, language) : null;
-  if (highlighted !== null) {
-    const safeLang = escapeHtml(language);
-    return `<pre><code class="hljs language-${safeLang}">${highlighted}</code></pre>\n`;
-  }
-  return `<pre><code>${escapeHtml(content)}</code></pre>\n`;
+  const codeHtml =
+    highlighted !== null
+      ? `<code class="hljs language-${escapeHtml(language)}">${highlighted}</code>`
+      : `<code>${escapeHtml(content)}</code>`;
+  return (
+    `<div class="ask-codeblock"><div class="ask-code-head"><span>${label}</span>` +
+    `<button type="button" class="code-copy" data-copy-ai-code>复制</button></div>` +
+    `<pre>${codeHtml}</pre></div>\n`
+  );
 };
 
 const defaultLinkOpen =
@@ -48,7 +53,7 @@ answerMd.renderer.rules.table_close = () => '</table></div>\n';
 
 const SANITIZE_OPTIONS = {
   USE_PROFILES: { html: true, mathMl: true },
-  ADD_ATTR: ['target', 'rel'],
+  ADD_ATTR: ['target', 'rel', 'data-copy-ai-code', 'type'],
 };
 
 /** Full safe GFM + KaTeX + highlight.js Markdown renderer for streamed AI answers. */

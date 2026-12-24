@@ -481,7 +481,7 @@ describe('/api/translations/jobs & /api/translations/job HTTP contracts', () => 
     ).json()) as TranslationJobGetResponse;
     expect(afterJob.job).toBeNull();
     const afterCache = await requestWithCookie(env, cookie, '/api/translations?path=clips/retrans.md&lang=zh');
-    expect(await afterCache.json()).toEqual({ items: {}, promptVersion: TRANSLATION_PROMPT_VERSION });
+    expect(await afterCache.json()).toMatchObject({ items: {}, promptVersion: TRANSLATION_PROMPT_VERSION });
   });
 });
 

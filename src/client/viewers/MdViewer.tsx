@@ -5,10 +5,11 @@ import type { MouseEvent } from 'react';
 import type { TranslationMode } from '../../shared/translation';
 import type { Annotation } from '../../shared/types';
 import { safeDecode } from '../../shared/path';
+import { resolveTextAnchor } from '../annotations/anchor';
 import { applyAnnotationHighlights } from '../annotations/highlight';
 import { estimateReadingMinutes } from '../format';
 import { geometryTarget, tagBlocks } from '../progress';
-import { clearTextMarks } from '../text-marks';
+import { clearTextMarks, containerText } from '../text-marks';
 import type { TranslationStats } from '../translation/controller';
 import { useBilingualTranslation } from '../translation/useBilingualTranslation';
 import { renderMarkdown, type RenderedMarkdown, type TocItem } from './md-renderer';
@@ -16,6 +17,7 @@ import { renderMermaidBlocks } from './mermaid';
 
 export interface MdTranslationHandle {
   retranslate: () => Promise<void>;
+  retryFailed: () => void;
   startBackground: () => Promise<void>;
   cancelBackground: () => Promise<void>;
 }
@@ -118,7 +120,7 @@ export function MdViewer({
     onTocChange?.(rendered.toc);
   }, [rendered.toc, onTocChange]);
 
-  const { retranslate, startBackground, cancelBackground } = useBilingualTranslation({
+  const { retranslate, retryFailed, startBackground, cancelBackground } = useBilingualTranslation({
     docPath,
     renderedHtml: rendered.html,
     contentRef,
@@ -134,9 +136,9 @@ export function MdViewer({
       onTranslationHandle?.(null);
       return;
     }
-    onTranslationHandle?.({ retranslate, startBackground, cancelBackground });
+    onTranslationHandle?.({ retranslate, retryFailed, startBackground, cancelBackground });
     return () => onTranslationHandle?.(null);
-  }, [translationEnabled, retranslate, startBackground, cancelBackground, onTranslationHandle]);
+  }, [translationEnabled, retranslate, retryFailed, startBackground, cancelBackground, onTranslationHandle]);
 
   useEffect(() => {
     const container = contentRef.current;
@@ -160,25 +162,68 @@ export function MdViewer({
     const container = contentRef.current;
     if (!container) return;
     tagBlocks(container);
-    for (const block of Array.from(container.querySelectorAll<HTMLElement>('[data-block-id]'))) {
+    const allBlocks = Array.from(container.querySelectorAll<HTMLElement>('[data-block-id]'));
+    for (const block of allBlocks) {
       clearTextMarks(block, 'annotation');
+      block.removeAttribute('data-has-annotation');
     }
-    const unresolved = new Set<string>();
-    const byBlock = new Map<string, Annotation[]>();
+    const blockByAnchor = new Map<string, HTMLElement>();
+    for (const block of allBlocks) {
+      const id = block.getAttribute('data-block-id');
+      if (id) blockByAnchor.set(id, block);
+    }
+
+    const assigned = new Map<HTMLElement, Annotation[]>();
+    const orphans: Annotation[] = [];
     for (const annotation of annotations) {
       if (annotation.targetType !== 'text') continue;
-      const list = byBlock.get(annotation.blockAnchor);
-      if (list) list.push(annotation);
-      else byBlock.set(annotation.blockAnchor, [annotation]);
-    }
-    for (const [anchor, items] of byBlock) {
-      const block = container.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(anchor)}"]`);
+      const block = blockByAnchor.get(annotation.blockAnchor);
       if (!block) {
-        for (const item of items) unresolved.add(item.id);
+        orphans.push(annotation);
         continue;
       }
+      const list = assigned.get(block);
+      if (list) list.push(annotation);
+      else assigned.set(block, [annotation]);
+    }
+
+    const unresolved = new Set<string>();
+    const toRelocate: Annotation[] = [...orphans];
+
+    for (const [block, items] of assigned) {
       const result = applyAnnotationHighlights(block, items);
-      for (const item of result.unresolved) unresolved.add(item.id);
+      for (const item of result.unresolved) toRelocate.push(item);
+    }
+
+    // Cross-block fallback: recover highlights whose block index shifted after document edits.
+    if (toRelocate.length > 0 && allBlocks.length > 0) {
+      const blockTexts = allBlocks.map((block) => ({ block, text: containerText(block) }));
+      const extraByBlock = new Map<HTMLElement, Annotation[]>();
+      for (const item of toRelocate) {
+        if (!item.quote || item.quote.length < 2) {
+          unresolved.add(item.id);
+          continue;
+        }
+        const matched = blockTexts.find(({ text }) => resolveTextAnchor(text, item) !== null);
+        if (!matched) {
+          unresolved.add(item.id);
+          continue;
+        }
+        const list = extraByBlock.get(matched.block);
+        if (list) list.push(item);
+        else extraByBlock.set(matched.block, [item]);
+      }
+      for (const [block, extras] of extraByBlock) {
+        const existing = (assigned.get(block) ?? []).filter((item) => !toRelocate.includes(item));
+        const result = applyAnnotationHighlights(block, [...existing, ...extras]);
+        for (const item of result.unresolved) unresolved.add(item.id);
+      }
+    }
+
+    for (const block of allBlocks) {
+      if (block.querySelector('mark.reader-highlight')) {
+        block.setAttribute('data-has-annotation', '1');
+      }
     }
     for (const el of Array.from(container.querySelectorAll<HTMLElement>('img[data-r2-key], .mermaid-block[data-mermaid-hash]'))) {
       const isMermaid = el.classList.contains('mermaid-block');

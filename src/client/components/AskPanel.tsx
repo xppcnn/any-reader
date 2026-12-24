@@ -1,7 +1,7 @@
-import { ArrowUp, Bookmark, Copy, History, RotateCw, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Bookmark, Check, Copy, History, Maximize2, MessageSquarePlus, Minimize2, RotateCw, Sparkles, Square, Trash2, X } from 'lucide-react';
 import 'katex/dist/katex.min.css';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { AnnotationQAEntry, QaHistoryEntry } from '../../shared/types';
 import { ApiRequestError, askAi, deleteQaEntry, fetchQaHistory } from '../api';
 import { renderAnswerHtml } from '../ai/answer-markdown';
@@ -66,9 +66,12 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
   const [failedTurn, setFailedTurn] = useState<PendingTurn | null>(null);
   const [lastTurn, setLastTurn] = useState<PendingTurn | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
   const [historyEntries, setHistoryEntries] = useState<QaHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [savingExcerpt, setSavingExcerpt] = useState(false);
+  const [savedSignature, setSavedSignature] = useState<string | null>(null);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
   const [dragOffset, setDragOffset] = useState(0);
   const [draggingSheet, setDraggingSheet] = useState(false);
   const [dismissing, setDismissing] = useState(false);
@@ -114,7 +117,20 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
   const isFree = activeTarget.targetType === 'free';
   const isDocument = activeTarget.targetType === 'document';
   const showContextCard = !isFree && !isDocument;
+  const canSaveExcerpt = showContextCard || isDocument;
   const prompts = isFree || isDocument ? [] : activeTarget.targetType === 'text' ? TEXT_PROMPTS : IMAGE_PROMPTS;
+  const filteredHistory = useMemo(() => {
+    const needle = historyQuery.trim().toLowerCase();
+    if (!needle) return historyEntries;
+    return historyEntries.filter((entry) =>
+      `${entry.question}\n${entry.answer}\n${entry.quote}`.toLowerCase().includes(needle),
+    );
+  }, [historyEntries, historyQuery]);
+  const currentTurnsSignature = useMemo(
+    () => messages.map((m) => `${m.role}:${m.content.length}`).join('|'),
+    [messages],
+  );
+  const isExcerptSaved = Boolean(savedSignature && savedSignature === currentTurnsSignature);
 
   const sendPrompt = useCallback(
     async (
@@ -264,7 +280,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
   };
 
   const saveToExcerpt = async () => {
-    if (savingExcerpt) return;
+    if (savingExcerpt || isExcerptSaved) return;
     const turns: AnnotationQAEntry[] = [];
     for (let index = 0; index < messages.length - 1; index += 1) {
       const current = messages[index];
@@ -276,7 +292,8 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
     if (turns.length === 0) return;
     setSavingExcerpt(true);
     try {
-      await onSaveToExcerpt(turns, target);
+      await onSaveToExcerpt(turns, activeTarget);
+      setSavedSignature(currentTurnsSignature);
       onToast('已存到摘录');
     } catch (err: unknown) {
       if (err instanceof ApiRequestError && err.status === 401) {
@@ -287,6 +304,33 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
     } finally {
       setSavingExcerpt(false);
     }
+  };
+
+  const handlePanelClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const copyBtn = targetEl?.closest<HTMLButtonElement>('[data-copy-ai-code]');
+    if (!copyBtn) return;
+    const code = copyBtn.closest('.ask-codeblock')?.querySelector('pre code')?.textContent ?? '';
+    if (!code) return;
+    void navigator.clipboard?.writeText(code).catch(() => undefined);
+    copyBtn.textContent = '已复制';
+    window.setTimeout(() => {
+      copyBtn.textContent = '复制';
+    }, 1500);
+    onToast('代码已复制');
+  };
+
+  const resumeFromHistory = (entry: QaHistoryEntry) => {
+    setMessages([
+      { role: 'user', content: entry.question },
+      { role: 'assistant', content: entry.answer },
+    ]);
+    setLastTurn({ question: entry.question });
+    setFailedTurn(null);
+    setError(null);
+    setSavedSignature(null);
+    setHistoryOpen(false);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
   const openHistory = async () => {
@@ -382,9 +426,10 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
 
   return (
     <aside
-      className={`ask-panel${draggingSheet ? ' is-dragging' : ''}${dismissing ? ' is-dismissing' : ''}`}
+      className={`ask-panel${sheetExpanded ? ' is-expanded' : ''}${draggingSheet ? ' is-dragging' : ''}${dismissing ? ' is-dismissing' : ''}`}
       style={sheetStyle}
       aria-label="AI 伴读"
+      onClick={handlePanelClick}
     >
       <div
         className="ask-panel-drag-zone"
@@ -401,6 +446,15 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
           <span className="ask-title">AI 伴读</span>
           {!isFree ? <span className="ask-kind">{targetKindLabel(activeTarget)}</span> : null}
           <span style={{ flex: 1 }} />
+          <button
+            type="button"
+            className="icon-btn ask-expand-btn"
+            aria-label={sheetExpanded ? '收起高度' : '展开全屏'}
+            title={sheetExpanded ? '收起高度' : '展开全屏'}
+            onClick={() => setSheetExpanded((v) => !v)}
+          >
+            {sheetExpanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -423,14 +477,31 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
               <button type="button" className="btn-ghost ask-history-back" onClick={() => setHistoryOpen(false)}>
                 ← 返回对话
               </button>
-              <span className="ask-history-count">本文历史 · {historyEntries.length} 轮</span>
+              <span className="ask-history-count">
+                本文历史 · {filteredHistory.length}
+                {historyQuery.trim() ? ` / ${historyEntries.length}` : ''} 轮
+              </span>
             </div>
+            {historyEntries.length > 0 ? (
+              <input
+                type="search"
+                className="ask-history-search"
+                aria-label="搜索问答历史"
+                placeholder="搜索问题、回答或原文…"
+                value={historyQuery}
+                onChange={(event) => setHistoryQuery(event.target.value)}
+              />
+            ) : null}
             {historyLoading ? <div className="doc-state">正在读取历史…</div> : null}
             {!historyLoading && historyEntries.length === 0 ? (
               <p className="toc-empty">本文还没有问答记录。</p>
             ) : null}
-            {historyEntries.map((entry) => (
+            {!historyLoading && historyEntries.length > 0 && filteredHistory.length === 0 ? (
+              <p className="toc-empty">没有匹配的问答记录。</p>
+            ) : null}
+            {filteredHistory.map((entry) => (
               <article className="ask-history-item" key={entry.id}>
+                {entry.quote ? <p className="ask-history-quote">{entry.quote}</p> : null}
                 <div className="ask-history-q">
                   <span>问</span>
                   {entry.question}
@@ -442,6 +513,22 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                 <div className="ask-history-meta">
                   <span>{new Date(entry.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
                   <span style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="btn-ghost ask-history-act"
+                    onClick={() => copyMessage(entry.answer)}
+                  >
+                    <Copy size={12} aria-hidden="true" />
+                    复制
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost ask-history-act"
+                    onClick={() => resumeFromHistory(entry)}
+                  >
+                    <MessageSquarePlus size={12} aria-hidden="true" />
+                    继续追问
+                  </button>
                   <button type="button" className="icon-btn" aria-label="删除这条问答" title="删除" onClick={() => void removeHistoryEntry(entry.id)}>
                     <Trash2 size={14} aria-hidden="true" />
                   </button>
@@ -466,6 +553,8 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                   <p className="ask-context-quote">{activeTarget.quote || activeTarget.assetKey || '（无原文）'}</p>
                 </div>
               </div>
+            ) : activeTarget.documentTruncated ? (
+              <div className="ask-doc-notice">长文档提示：全文总结覆盖前 2.4 万字正文</div>
             ) : null}
 
             <div className="ask-body" ref={bodyRef} onScroll={handleBodyScroll}>
@@ -520,15 +609,15 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                             重新生成
                           </button>
                         ) : null}
-                        {showContextCard ? (
+                        {canSaveExcerpt ? (
                           <button
                             type="button"
-                            className="btn-primary ask-action-btn"
-                            disabled={savingExcerpt}
+                            className={isExcerptSaved ? 'btn-ghost ask-action-btn' : 'btn-primary ask-action-btn'}
+                            disabled={savingExcerpt || isExcerptSaved}
                             onClick={() => void saveToExcerpt()}
                           >
-                            <Bookmark size={14} aria-hidden="true" />
-                            {savingExcerpt ? '保存中…' : '存到摘录'}
+                            {isExcerptSaved ? <Check size={14} aria-hidden="true" /> : <Bookmark size={14} aria-hidden="true" />}
+                            {savingExcerpt ? '保存中…' : isExcerptSaved ? '已存摘录' : '存到摘录'}
                           </button>
                         ) : null}
                       </div>

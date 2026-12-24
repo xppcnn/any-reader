@@ -1,7 +1,7 @@
 import { Bookmark, BookOpen, Languages, ListTree, RotateCw, Settings, Sparkles, WifiOff, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { TranslationMode } from '../shared/translation';
+import { isActiveTranslationJobStatus, type TranslationMode } from '../shared/translation';
 import type { Annotation, AnnotationColor, AnnotationQAEntry } from '../shared/types';
 import type { SelectionPayload } from './annotations/selection';
 import { isValidKey } from '../shared/path';
@@ -171,8 +171,10 @@ export default function App() {
     setPdfInfo({ total: 0, current: 1 });
     setPdfOutline([]);
     pdfControllerRef.current = null;
-    setTrBarOpen(false);
-    setTrMode('original');
+    if (!docPath || viewerKindFor(docPath) !== 'markdown') {
+      setTrBarOpen(false);
+      setTrMode('original');
+    }
     setTrStats(EMPTY_TRANSLATION_STATS);
     trHandleRef.current = null;
   }, [docPath, reloadToken]);
@@ -352,8 +354,10 @@ export default function App() {
     setDocHash(hash ?? null);
     setSuppressRestore(Boolean(options?.suppressRestore));
     setDocState({ status: 'loading' });
-    setTrBarOpen(false);
-    setTrMode('original');
+    if (viewerKindFor(path) !== 'markdown') {
+      setTrBarOpen(false);
+      setTrMode('original');
+    }
     setTrStats(EMPTY_TRANSLATION_STATS);
     trHandleRef.current = null;
     setDrawer(null);
@@ -539,11 +543,8 @@ export default function App() {
 
   const handleToggleTranslate = useCallback(() => {
     setTrBarOpen((open) => {
-      if (open) {
-        setTrMode('original');
-        return false;
-      }
-      setTrMode(readPreferredTranslationMode());
+      if (open) return false;
+      setTrMode((current) => (current === 'original' ? readPreferredTranslationMode() : current));
       return true;
     });
   }, []);
@@ -557,7 +558,6 @@ export default function App() {
 
   const handleCloseTrBar = useCallback(() => {
     setTrBarOpen(false);
-    setTrMode('original');
   }, []);
 
   const handleRetranslate = useCallback(() => {
@@ -566,6 +566,12 @@ export default function App() {
     notify('正在重新翻译…');
     void trHandleRef.current.retranslate();
   }, [trMode, notify]);
+
+  const handleRetryFailedTranslation = useCallback(() => {
+    if (!trHandleRef.current) return;
+    if (trMode === 'original') setTrMode(readPreferredTranslationMode());
+    trHandleRef.current.retryFailed();
+  }, [trMode]);
 
   const handleStartBackgroundTranslation = useCallback(() => {
     if (!trHandleRef.current) return;
@@ -809,18 +815,26 @@ export default function App() {
   const handleSaveQaToExcerpt = useCallback(
     async (turns: AnnotationQAEntry[], target: AskTarget) => {
       if (!docPath || !docKind || docKind === 'unsupported' || docKind === 'image') return;
-      if (target.targetType === 'free' || target.targetType === 'document') return;
-      const annotationTargetType = target.targetType;
+      if (target.targetType === 'free') return;
+      const isDocumentSummary = target.targetType === 'document';
+      const annotationTargetType = target.targetType === 'document' ? 'text' : target.targetType;
+      const blockAnchor = isDocumentSummary ? 'doc-summary' : target.blockAnchor;
+      const quote = isDocumentSummary ? target.quote || '全文总结' : target.quote;
       const existing = annotations.find((item) =>
-        annotationTargetType === 'text'
-          ? item.targetType === 'text' &&
-            item.blockAnchor === target.blockAnchor &&
-            item.startOffset === target.startOffset &&
-            item.endOffset === target.endOffset
-          : item.assetKey === target.assetKey && item.targetType === annotationTargetType,
+        isDocumentSummary
+          ? item.targetType === 'text' && item.blockAnchor === 'doc-summary'
+          : annotationTargetType === 'text'
+            ? item.targetType === 'text' &&
+              item.blockAnchor === target.blockAnchor &&
+              item.startOffset === target.startOffset &&
+              item.endOffset === target.endOffset
+            : item.assetKey === target.assetKey && item.targetType === annotationTargetType,
       );
       if (existing) {
-        const updated = await updateAnnotationApi(existing.id, { qa: [...existing.qa, ...turns] });
+        const seen = new Set(existing.qa.map((t) => `${t.question}\u0000${t.answer}`));
+        const freshTurns = turns.filter((t) => !seen.has(`${t.question}\u0000${t.answer}`));
+        if (freshTurns.length === 0) return;
+        const updated = await updateAnnotationApi(existing.id, { qa: [...existing.qa, ...freshTurns] });
         setAnnotations((prev) => prev.map((item) => (item.id === existing.id ? updated : item)));
         return;
       }
@@ -828,12 +842,12 @@ export default function App() {
         docPath,
         docKind,
         targetType: annotationTargetType,
-        blockAnchor: target.blockAnchor,
-        startOffset: target.startOffset,
-        endOffset: target.endOffset,
-        quote: target.quote,
-        prefix: target.prefix,
-        suffix: target.suffix,
+        blockAnchor,
+        startOffset: isDocumentSummary ? 0 : target.startOffset,
+        endOffset: isDocumentSummary ? 0 : target.endOffset,
+        quote,
+        prefix: isDocumentSummary ? '' : target.prefix,
+        suffix: isDocumentSummary ? '' : target.suffix,
         assetKey: target.assetKey,
         qa: turns,
       });
@@ -1127,6 +1141,10 @@ export default function App() {
             annotationsCount={annotations.length}
             onToggleAnnotations={toggleAnnotationsPanel}
             translateOpen={trBarOpen}
+            translateActive={
+              kind === 'markdown' &&
+              (trMode !== 'original' || Boolean(trStats.backgroundJob && isActiveTranslationJobStatus(trStats.backgroundJob.status)))
+            }
             onToggleTranslate={kind === 'markdown' && aiEnabled ? handleToggleTranslate : undefined}
           />
           <ReadingProgressChrome docKey={docPath} active={docState.status === 'ready' && kind !== 'unsupported' && kind !== 'image'} />
@@ -1137,6 +1155,7 @@ export default function App() {
                 stats={trStats}
                 onChangeMode={handleChangeTrMode}
                 onRetranslate={handleRetranslate}
+                onRetryFailed={handleRetryFailedTranslation}
                 onStartBackground={handleStartBackgroundTranslation}
                 onCancelBackground={handleCancelBackgroundTranslation}
                 onClose={handleCloseTrBar}
