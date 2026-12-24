@@ -1,8 +1,25 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderAnswerHtml } from '../src/client/ai/answer-markdown';
 import { collectSiblingContext, contextForFreeAsk, contextFromTextSelection, prepareFullDocumentText, sectionTitleFor } from '../src/client/ai/context';
-import { shouldDismissSheet } from '../src/client/components/AskPanel';
+import { AskPanel, shouldDismissSheet } from '../src/client/components/AskPanel';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let mountedRoot: Root | null = null;
+
+afterEach(() => {
+  if (mountedRoot) {
+    act(() => mountedRoot!.unmount());
+    mountedRoot = null;
+  }
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.innerHTML = '';
+});
 
 describe('renderAnswerHtml', () => {
   it('renders headings, tables, blockquotes, lists, CJK emphasis, highlighted code, math, and safe links', () => {
@@ -138,5 +155,126 @@ describe('ask context helpers', () => {
     expect(shouldDismissSheet(45, 0.6)).toBe(true);
     expect(shouldDismissSheet(30, 0.9)).toBe(false);
     expect(shouldDismissSheet(-10, 1)).toBe(false);
+  });
+});
+
+function sseResponse(chunks: string[]): Response {
+  const body = chunks.map((delta) => `data: ${JSON.stringify({ delta })}\n\n`).join('') + 'data: {"done":true}\n\n';
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+describe('AskPanel multi-turn & streaming UX', () => {
+  it('preserves full-document context on follow-up turns after 总结全文 and caps long history items', async () => {
+    const payloads: Array<{ targetType: string; surroundingText?: string; history?: Array<{ role: string; content: string }> }> = [];
+    const longAnswer = '详'.repeat(6500);
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body)) as {
+        targetType: string;
+        surroundingText?: string;
+        history?: Array<{ role: string; content: string }>;
+      };
+      payloads.push(parsed);
+      return sseResponse([payloads.length === 1 ? longAnswer : '第二轮补充回答']);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    mountedRoot = createRoot(host);
+    await act(async () => {
+      mountedRoot!.render(
+        createElement(AskPanel, {
+          target: contextForFreeAsk('book/guide.md', '全文核心正文内容 XYZ'),
+          docPath: 'book/guide.md',
+          onClose: vi.fn(),
+          onToast: vi.fn(),
+          onAutoSave: vi.fn(),
+          onSaveToExcerpt: vi.fn(),
+        }),
+      );
+    });
+
+    const summaryBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.includes('总结全文'))!;
+    await act(async () => {
+      summaryBtn.click();
+    });
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]?.targetType).toBe('document');
+    expect(payloads[0]?.surroundingText).toContain('全文核心正文内容 XYZ');
+
+    // Follow-up turn 2
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="提问输入框"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(textarea, '再展开讲讲第二点');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const sendBtn = host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!;
+    await act(async () => {
+      sendBtn.click();
+    });
+
+    expect(payloads).toHaveLength(2);
+    expect(payloads[1]?.targetType).toBe('document');
+    expect(payloads[1]?.surroundingText).toContain('全文核心正文内容 XYZ');
+    expect(payloads[1]?.history?.[1]?.content.length).toBeLessThanOrEqual(6000);
+  });
+
+  it('renders error at the bottom with a 1-click Retry button that does not duplicate the user bubble', async () => {
+    let attempt = 0;
+    const fetchMock = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return new Response(JSON.stringify({ error: '上游超时' }), {
+          status: 502,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return sseResponse(['重试成功回答']);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    mountedRoot = createRoot(host);
+    await act(async () => {
+      mountedRoot!.render(
+        createElement(AskPanel, {
+          target: contextForFreeAsk('book/guide.md', '正文'),
+          docPath: 'book/guide.md',
+          onClose: vi.fn(),
+          onToast: vi.fn(),
+          onAutoSave: vi.fn(),
+          onSaveToExcerpt: vi.fn(),
+        }),
+      );
+    });
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="提问输入框"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(textarea, '解释幂等性');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click();
+    });
+
+    const body = host.querySelector<HTMLElement>('.ask-body')!;
+    const children = Array.from(body.children);
+    const errorEl = body.querySelector('.ask-error');
+    expect(errorEl).not.toBeNull();
+    expect(children[children.length - 1]).toBe(errorEl);
+
+    const retryBtn = Array.from(errorEl!.querySelectorAll('button')).find((b) => b.textContent?.includes('重试'));
+    expect(retryBtn).not.toBeNull();
+
+    await act(async () => {
+      retryBtn!.click();
+    });
+
+    expect(host.querySelectorAll('.ask-msg-user')).toHaveLength(1);
+    expect(host.textContent).toContain('重试成功回答');
+    expect(host.querySelector('.ask-error')).toBeNull();
   });
 });

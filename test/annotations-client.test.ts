@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTextAnchor, lineAnchor, resolveTextAnchor } from '../src/client/annotations/anchor';
 import { applyAnnotationHighlights } from '../src/client/annotations/highlight';
 import { boundaryOffset, readSelection } from '../src/client/annotations/selection';
+import { AnnotationBubble } from '../src/client/components/AnnotationBubble';
+import { AnnotationsPanel } from '../src/client/components/AnnotationsPanel';
 import { applySearchHighlights } from '../src/client/pdf/search';
 import { applyTextMarks, clearTextMarks } from '../src/client/text-marks';
 import type { Annotation } from '../src/shared/types';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function selectText(startNode: Text, startOffset: number, endNode: Text, endOffset: number): void {
   const range = document.createRange();
@@ -287,5 +294,73 @@ describe('annotationThumbnailSrc', () => {
     ).toBeNull();
     expect(annotationThumbnailSrc(makeAnnotation({ id: 't1', quote: 'text' }))).toBeNull();
     expect(annotationThumbnailSrc(makeAnnotation({ id: 'i3', targetType: 'image', assetKey: '', quote: '' }))).toBeNull();
+  });
+});
+
+describe('3-color highlight controls', () => {
+  it('lets AnnotationBubble switch highlight color for text annotations', () => {
+    const onChangeColor = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(
+        createElement(AnnotationBubble, {
+          annotation: makeAnnotation({ id: 'a1', quote: '高亮文本', color: 'yellow' }),
+          top: 100,
+          left: 200,
+          onSaveNote: vi.fn(),
+          onChangeColor,
+          onDelete: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      );
+    });
+
+    const yellowBtn = host.querySelector<HTMLButtonElement>('button[aria-label="黄色高亮"]');
+    const greenBtn = host.querySelector<HTMLButtonElement>('button[aria-label="绿色高亮"]');
+    const blueBtn = host.querySelector<HTMLButtonElement>('button[aria-label="蓝色高亮"]');
+    expect(yellowBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(greenBtn).not.toBeNull();
+    expect(blueBtn).not.toBeNull();
+
+    act(() => {
+      greenBtn!.click();
+    });
+    expect(onChangeColor).toHaveBeenCalledWith('green');
+
+    act(() => root.unmount());
+  });
+
+  it('filters annotations by highlight color in AnnotationsPanel', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(
+        createElement(AnnotationsPanel, {
+          annotations: [
+            makeAnnotation({ id: 'a1', quote: '黄色引文', color: 'yellow' }),
+            makeAnnotation({ id: 'a2', quote: '绿色引文', color: 'green' }),
+            makeAnnotation({ id: 'a3', quote: '蓝色引文', color: 'blue' }),
+          ],
+          onJump: vi.fn(),
+          onUpdateNote: vi.fn(),
+          onDelete: vi.fn(),
+        }),
+      );
+    });
+
+    expect(host.querySelectorAll('.annotation-card')).toHaveLength(3);
+    const greenFilter = host.querySelector<HTMLButtonElement>('button[aria-label="仅看绿色高亮"]');
+    expect(greenFilter).not.toBeNull();
+    act(() => {
+      greenFilter!.click();
+    });
+    const cards = host.querySelectorAll('.annotation-card');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.textContent).toContain('绿色引文');
+
+    act(() => root.unmount());
   });
 });

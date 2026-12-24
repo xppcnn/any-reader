@@ -1,12 +1,17 @@
 import { Copy, Highlighter, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { ProgressKind } from '../../shared/types';
+import type { AnnotationColor, ProgressKind } from '../../shared/types';
+import {
+  ANNOTATION_COLORS,
+  readPreferredHighlightColor,
+  savePreferredHighlightColor,
+} from '../annotations/colors';
 import { prefersBottomActionBar, readSelection, type SelectionInfo, type SelectionPayload } from '../annotations/selection';
 
 export interface SelectionActionBarProps {
   docKind: ProgressKind;
-  onCreate: (payload: SelectionPayload) => Promise<void> | void;
+  onCreate: (payload: SelectionPayload, color?: AnnotationColor) => Promise<void> | void;
   askEnabled?: boolean;
   onAsk?: (payload: SelectionPayload) => void;
   onToast?: (message: string) => void;
@@ -35,6 +40,7 @@ export function SelectionActionBar({
 }: SelectionActionBarProps) {
   const [info, setInfo] = useState<SelectionInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const [preferredColor, setPreferredColor] = useState<AnnotationColor>(readPreferredHighlightColor);
 
   useEffect(() => {
     let timer: number | null = null;
@@ -176,11 +182,13 @@ export function SelectionActionBar({
     setInfo(null);
   };
 
-  const handleCollect = async () => {
+  const handleCollect = async (color: AnnotationColor = preferredColor) => {
     if (busy) return;
+    setPreferredColor(color);
+    savePreferredHighlightColor(color);
     setBusy(true);
     try {
-      await onCreate(info.payload);
+      await onCreate(info.payload, color);
       clearSelection();
       onToast?.('已收藏');
     } catch (error: unknown) {
@@ -223,6 +231,19 @@ export function SelectionActionBar({
         <Highlighter size={16} aria-hidden="true" />
         {busy ? '收藏中…' : '收藏'}
       </button>
+      <div className="selection-bar-colors" role="group" aria-label="高亮颜色">
+        {ANNOTATION_COLORS.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            className={`highlight-color-dot color-${item.value}${preferredColor === item.value ? ' is-active' : ''}`}
+            aria-label={`${item.label}高亮`}
+            title={`${item.label}高亮`}
+            disabled={busy}
+            onClick={() => void handleCollect(item.value)}
+          />
+        ))}
+      </div>
       {askEnabled && onAsk ? (
         <>
           <span className="selection-bar-sep" aria-hidden="true" />

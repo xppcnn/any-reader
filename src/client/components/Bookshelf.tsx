@@ -2,7 +2,14 @@ import { BookOpen, ChevronRight, FileText, Library, Upload } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { ProgressEntry, TreeResponse } from '../../shared/types';
 import { ApiRequestError, fetchAllProgress, fetchTree } from '../api';
-import { buildShelfBooks, countDirectDocs, resolveFirstDoc, type ShelfBook } from '../bookshelf';
+import {
+  buildShelfBooks,
+  folderSummary,
+  formatFolderCountLabel,
+  resolveFirstDoc,
+  type FolderSummary,
+  type ShelfBook,
+} from '../bookshelf';
 import { formatFileSize } from '../format';
 import {
   folderMetaLabel,
@@ -23,7 +30,7 @@ type ShelfState =
   | { status: 'error'; message: string }
   | { status: 'ready'; tree: TreeResponse };
 
-type FolderCount = number | 'loading' | 'error';
+type FolderCount = FolderSummary | 'loading' | 'error';
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -32,7 +39,7 @@ function errorMessage(error: unknown, fallback: string): string {
 function countLabel(count: FolderCount | undefined): string {
   if (count === undefined || count === 'loading') return '… 篇文档';
   if (count === 'error') return '— 篇文档';
-  return `${count} 篇文档`;
+  return formatFolderCountLabel(count);
 }
 
 export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
@@ -98,7 +105,7 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
       fetchTree(folder.path)
         .then((tree) => {
           if (cancelled) return;
-          setCounts((prev) => ({ ...prev, [folder.path]: countDirectDocs(tree) }));
+          setCounts((prev) => ({ ...prev, [folder.path]: folderSummary(tree) }));
         })
         .catch((error: unknown) => {
           if (cancelled) return;
@@ -249,11 +256,19 @@ export function Bookshelf({ onOpenFile, onUnauthorized }: BookshelfProps) {
                       <span className="book-meta">
                         <FileText size={13} aria-hidden="true" />
                         {book.kind === 'folder'
-                          ? folderMetaLabel(
-                              folderProgress(entries, book.path, 0, now),
-                              typeof counts[book.path] === 'number' ? (counts[book.path] as number) : 0,
-                              now,
-                            ) ?? countLabel(counts[book.path])
+                          ? (() => {
+                              const summary = counts[book.path];
+                              const files = summary && typeof summary === 'object' ? summary.files : 0;
+                              const hasSubfolders = Boolean(summary && typeof summary === 'object' && summary.folders > 0);
+                              return (
+                                folderMetaLabel(
+                                  folderProgress(entries, book.path, 0, now),
+                                  files,
+                                  now,
+                                  hasSubfolders,
+                                ) ?? countLabel(summary)
+                              );
+                            })()
                           : singleMetaLabel(
                               entries.find((entry) => entry.path === book.path),
                               typeof book.size === 'number' ? formatFileSize(book.size) : '—',

@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TopBar } from '../src/client/components/TopBar';
+import { TocPanel } from '../src/client/components/TocPanel';
 import { TranslationBar } from '../src/client/components/TranslationBar';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -260,5 +261,54 @@ describe('TranslationBar & TopBar translate controls', () => {
     });
     expect(idleHost.querySelector('.tr-bar-status')?.textContent).toBe('已译 10 段');
     expect(idleHost.querySelector('button[aria-label="后台翻全篇"]')).toBeNull();
+  });
+
+  it('tracks active heading and scrolls visible translation sibling in translated-only mode', () => {
+    const scroller = document.createElement('div');
+    scroller.className = 'article-scroll';
+    scroller.innerHTML = `
+      <div class="md-content">
+        <h2 id="intro" data-tr-orig-hidden="1">Intro</h2>
+        <div class="md-tr" data-bilingual-tr="1">引言</div>
+        <h2 id="arch" data-tr-orig-hidden="1">Architecture</h2>
+        <div class="md-tr" data-bilingual-tr="1">架构</div>
+        <h2 id="summary" data-tr-orig-hidden="1">Summary</h2>
+        <div class="md-tr" data-bilingual-tr="1">总结</div>
+      </div>
+    `;
+    document.body.appendChild(scroller);
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600, x: 0, y: 0, toJSON: () => ({}) });
+
+    // Hidden original headings report top=0 (display:none), while translated siblings have real positions.
+    const headings = Array.from(scroller.querySelectorAll<HTMLElement>('h2'));
+    const trNodes = Array.from(scroller.querySelectorAll<HTMLElement>('[data-bilingual-tr]'));
+    for (const h of headings) {
+      h.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) });
+      h.scrollIntoView = vi.fn();
+    }
+    const tops = [-240, 40, 420];
+    trNodes.forEach((tr, idx) => {
+      const top = tops[idx]!;
+      tr.getBoundingClientRect = () => ({ top, bottom: top + 36, left: 0, right: 700, width: 700, height: 36, x: 0, y: top, toJSON: () => ({}) });
+      tr.scrollIntoView = vi.fn();
+    });
+
+    const host = mount(
+      createElement(TocPanel, {
+        toc: [
+          { id: 'intro', text: 'Intro', level: 2 },
+          { id: 'arch', text: 'Architecture', level: 2 },
+          { id: 'summary', text: 'Summary', level: 2 },
+        ],
+      }),
+    );
+
+    const activeLink = host.querySelector<HTMLAnchorElement>('.toc-list a.active');
+    expect(activeLink?.getAttribute('href')).toBe('#arch');
+
+    const summaryLink = host.querySelector<HTMLAnchorElement>('.toc-list a[href="#summary"]')!;
+    act(() => summaryLink.click());
+    expect(trNodes[2]!.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(headings[2]!.scrollIntoView).not.toHaveBeenCalled();
   });
 });

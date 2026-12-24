@@ -1,7 +1,8 @@
 import { Download, Highlighter, Image as ImageIcon, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Annotation } from '../../shared/types';
+import type { Annotation, AnnotationColor } from '../../shared/types';
 import { ApiRequestError, deleteAnnotation, fetchAnnotations } from '../api';
+import { ANNOTATION_COLORS } from '../annotations/colors';
 import { buildAnnotationsMarkdown } from '../annotations/export';
 import { AnnotationThumb } from './AnnotationThumb';
 
@@ -29,6 +30,7 @@ export function GlobalAnnotationsView({ onOpenAnnotation, onUnauthorized }: Glob
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [colorFilter, setColorFilter] = useState<AnnotationColor | 'all'>('all');
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
@@ -57,8 +59,11 @@ export function GlobalAnnotationsView({ onOpenAnnotation, onUnauthorized }: Glob
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return annotations.filter((item) => matchesQuery(item, needle));
-  }, [annotations, query]);
+    return annotations.filter((item) => {
+      if (colorFilter !== 'all' && (item.targetType !== 'text' || item.color !== colorFilter)) return false;
+      return matchesQuery(item, needle);
+    });
+  }, [annotations, colorFilter, query]);
 
   const groups = useMemo(() => {
     const map = new Map<string, Annotation[]>();
@@ -119,6 +124,29 @@ export function GlobalAnnotationsView({ onOpenAnnotation, onUnauthorized }: Glob
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
+          <div className="annotation-color-filters" role="group" aria-label="按高亮颜色筛选">
+            <button
+              type="button"
+              className={`annotation-filter-chip${colorFilter === 'all' ? ' is-active' : ''}`}
+              aria-pressed={colorFilter === 'all'}
+              onClick={() => setColorFilter('all')}
+            >
+              全部
+            </button>
+            {ANNOTATION_COLORS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`annotation-filter-chip${colorFilter === item.value ? ' is-active' : ''}`}
+                aria-label={`仅看${item.label}高亮`}
+                aria-pressed={colorFilter === item.value}
+                onClick={() => setColorFilter((prev) => (prev === item.value ? 'all' : item.value))}
+              >
+                <span className={`annotation-color-badge color-${item.value}`} aria-hidden="true" />
+                {item.label}
+              </button>
+            ))}
+          </div>
           <button type="button" className="btn-ghost" onClick={handleExport} disabled={filtered.length === 0}>
             <Download size={15} aria-hidden="true" />
             导出 Markdown
@@ -154,6 +182,9 @@ export function GlobalAnnotationsView({ onOpenAnnotation, onUnauthorized }: Glob
                   <article key={annotation.id} className="annotation-card">
                     <div className="annotation-card-head">
                       <span className="annotation-kind">
+                        {annotation.targetType === 'text' ? (
+                          <span className={`annotation-color-badge color-${annotation.color}`} aria-hidden="true" />
+                        ) : null}
                         {annotation.targetType === 'text' ? (
                           <Highlighter size={12} aria-hidden="true" />
                         ) : (

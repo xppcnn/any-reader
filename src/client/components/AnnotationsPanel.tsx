@@ -1,6 +1,7 @@
 import { Highlighter, Image as ImageIcon, Pencil, PanelRight, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import type { Annotation } from '../../shared/types';
+import { useMemo, useState } from 'react';
+import type { Annotation, AnnotationColor } from '../../shared/types';
+import { ANNOTATION_COLORS } from '../annotations/colors';
 import { AnnotationThumb } from './AnnotationThumb';
 
 export interface AnnotationsPanelProps {
@@ -69,6 +70,7 @@ function AnnotationCard({ annotation, unresolved, onJump, onUpdateNote, onDelete
     <article className={`annotation-card${unresolved ? ' is-unresolved' : ''}`}>
       <div className="annotation-card-head">
         <span className="annotation-kind">
+          {!isImageKind ? <span className={`annotation-color-badge color-${annotation.color}`} aria-hidden="true" /> : null}
           {isImageKind ? <ImageIcon size={12} aria-hidden="true" /> : <Highlighter size={12} aria-hidden="true" />}
           {kindLabel(annotation)}
         </span>
@@ -135,13 +137,50 @@ export function AnnotationsPanel({
   showHeader = true,
   onClose,
 }: AnnotationsPanelProps) {
+  const [colorFilter, setColorFilter] = useState<AnnotationColor | 'all'>('all');
+  const hasTextAnnotations = useMemo(
+    () => annotations.some((annotation) => annotation.targetType === 'text'),
+    [annotations],
+  );
+  const filtered = useMemo(() => {
+    if (colorFilter === 'all') return annotations;
+    return annotations.filter((item) => item.targetType === 'text' && item.color === colorFilter);
+  }, [annotations, colorFilter]);
+
   const body = (
     <nav className="toc-body annotations-body" aria-label="本文摘录">
+      {hasTextAnnotations ? (
+        <div className="annotation-color-filters" role="group" aria-label="按高亮颜色筛选">
+          <button
+            type="button"
+            className={`annotation-filter-chip${colorFilter === 'all' ? ' is-active' : ''}`}
+            aria-pressed={colorFilter === 'all'}
+            onClick={() => setColorFilter('all')}
+          >
+            全部
+          </button>
+          {ANNOTATION_COLORS.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              className={`annotation-filter-chip${colorFilter === item.value ? ' is-active' : ''}`}
+              aria-label={`仅看${item.label}高亮`}
+              aria-pressed={colorFilter === item.value}
+              onClick={() => setColorFilter((prev) => (prev === item.value ? 'all' : item.value))}
+            >
+              <span className={`annotation-color-badge color-${item.value}`} aria-hidden="true" />
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {annotations.length === 0 ? (
         <p className="toc-empty">还没有摘录。选中文字或长按图片后点「收藏」，就会出现在这里。</p>
+      ) : filtered.length === 0 ? (
+        <p className="toc-empty">该颜色下还没有摘录。</p>
       ) : (
         <div className="annotation-list">
-          {annotations.map((annotation) => (
+          {filtered.map((annotation) => (
             <AnnotationCard
               key={annotation.id}
               annotation={annotation}

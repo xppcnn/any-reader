@@ -1,4 +1,4 @@
-import { Bookmark, BookOpen, ChevronRight, Languages, List, PanelLeft, Scissors, Settings } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronRight, Languages, List, PanelLeft, Scissors, Settings, Sparkles } from 'lucide-react';
 import { bookCrumb } from '../bookshelf';
 
 export type FontSize = 'sm' | 'md' | 'lg';
@@ -20,6 +20,8 @@ export interface TopBarProps {
   onOpenShelf: () => void;
   onOpenBook: (bookName: string) => void;
   onOpenClips?: () => void;
+  askOpen?: boolean;
+  onOpenAsk?: () => void;
   translateOpen?: boolean;
   onToggleTranslate?: () => void;
 }
@@ -47,6 +49,8 @@ export function TopBar({
   shelfAnnotations = false,
   onToggleShelfAnnotations,
   onOpenClips,
+  askOpen = false,
+  onOpenAsk,
   translateOpen = false,
   onToggleTranslate,
 }: TopBarProps) {
@@ -153,6 +157,29 @@ export function TopBar({
             onClick={onToggleTranslate}
           >
             <Languages size={17} aria-hidden="true" />
+          </button>
+        ) : null}
+        {onOpenAsk ? (
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="AI 伴读"
+            aria-pressed={askOpen}
+            title="AI 伴读（⌘J）"
+            onClick={onOpenAsk}
+          >
+            <Sparkles size={17} aria-hidden="true" />
+          </button>
+        ) : null}
+        {onOpenClips ? (
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="稍后阅读"
+            title="稍后阅读"
+            onClick={onOpenClips}
+          >
+            <Scissors size={17} aria-hidden="true" />
           </button>
         ) : null}
         <button

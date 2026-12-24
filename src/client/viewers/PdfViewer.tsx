@@ -620,9 +620,9 @@ export function PdfViewer({
           >
             <Plus size={16} aria-hidden="true" />
           </button>
-          <button className="btn-ghost pdf-fit-btn" type="button" onClick={() => setZoom(1)}>
+          <button className="btn-ghost pdf-fit-btn" type="button" aria-label="适宽" title="适宽" onClick={() => setZoom(1)}>
             <RotateCcw size={14} aria-hidden="true" />
-            适宽
+            <span className="pdf-btn-label">适宽</span>
           </button>
         </div>
         <div className="pdf-toolbar-group">
@@ -644,11 +644,12 @@ export function PdfViewer({
             <button
               className="btn-ghost pdf-ask-btn"
               type="button"
+              aria-label="问本页图"
               title="问本页图"
               onClick={() => void askCurrentPage()}
             >
               <ImageIcon size={15} aria-hidden="true" />
-              问本页图
+              <span className="pdf-btn-label">问本页图</span>
             </button>
           ) : null}
           <button

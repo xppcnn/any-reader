@@ -1,17 +1,27 @@
 import { Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Annotation } from '../../shared/types';
+import type { Annotation, AnnotationColor } from '../../shared/types';
+import { ANNOTATION_COLORS } from '../annotations/colors';
 
 export interface AnnotationBubbleProps {
   annotation: Annotation;
   top: number;
   left: number;
   onSaveNote: (note: string) => Promise<void> | void;
+  onChangeColor?: (color: AnnotationColor) => Promise<void> | void;
   onDelete: () => Promise<void> | void;
   onClose: () => void;
 }
 
-export function AnnotationBubble({ annotation, top, left, onSaveNote, onDelete, onClose }: AnnotationBubbleProps) {
+export function AnnotationBubble({
+  annotation,
+  top,
+  left,
+  onSaveNote,
+  onChangeColor,
+  onDelete,
+  onClose,
+}: AnnotationBubbleProps) {
   const [note, setNote] = useState(annotation.note);
   const [saving, setSaving] = useState(false);
 
@@ -26,6 +36,16 @@ export function AnnotationBubble({ annotation, top, left, onSaveNote, onDelete, 
     try {
       await onSaveNote(note.trim());
       onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changeColor = async (color: AnnotationColor) => {
+    if (saving || color === annotation.color || !onChangeColor) return;
+    setSaving(true);
+    try {
+      await onChangeColor(color);
     } finally {
       setSaving(false);
     }
@@ -49,6 +69,22 @@ export function AnnotationBubble({ annotation, top, left, onSaveNote, onDelete, 
     <div className="annotation-bubble" role="dialog" aria-label="摘录笔记" style={{ top: clampTop, left: clampLeft }}>
       <div className="annotation-bubble-head">
         <span className="annotation-bubble-label">{annotation.targetType === 'text' ? '摘录' : '图片摘录'}</span>
+        {annotation.targetType === 'text' && onChangeColor ? (
+          <div className="highlight-color-dots" role="group" aria-label="切换高亮颜色">
+            {ANNOTATION_COLORS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`highlight-color-dot color-${item.value}${annotation.color === item.value ? ' is-active' : ''}`}
+                aria-label={`${item.label}高亮`}
+                aria-pressed={annotation.color === item.value}
+                title={`${item.label}高亮`}
+                disabled={saving}
+                onClick={() => void changeColor(item.value)}
+              />
+            ))}
+          </div>
+        ) : null}
         <button className="icon-btn annotation-bubble-close" type="button" aria-label="关闭" onClick={onClose}>
           <X size={15} aria-hidden="true" />
         </button>

@@ -76,6 +76,14 @@ describe('validateAskInput', () => {
         question: '总结全文',
       }).ok,
     ).toBe(false);
+    const longHistory = validateAskInput({
+      ...base,
+      history: [{ role: 'assistant', content: '长'.repeat(7500) }],
+    });
+    expect(longHistory.ok).toBe(true);
+    if (longHistory.ok) {
+      expect(longHistory.value.history?.[0]?.content.length).toBe(6000);
+    }
   });
 });
 

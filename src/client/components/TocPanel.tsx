@@ -1,5 +1,6 @@
 import { PanelRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { geometryTarget } from '../progress';
 import type { TocItem } from '../viewers/md-renderer';
 
 export interface TocPanelProps {
@@ -29,7 +30,7 @@ export function TocPanel({ toc, onClose, onSelect, showHeader = true }: TocPanel
       let current = headings[0]?.id ?? null;
       for (const heading of headings) {
         if (!heading.id) continue;
-        if (heading.getBoundingClientRect().top - scrollerTop <= 96) current = heading.id;
+        if (geometryTarget(heading).getBoundingClientRect().top - scrollerTop <= 96) current = heading.id;
         else break;
       }
       setActiveId(current);
@@ -46,7 +47,8 @@ export function TocPanel({ toc, onClose, onSelect, showHeader = true }: TocPanel
   }, [toc]);
 
   const handleSelect = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const element = document.getElementById(id);
+    if (element) geometryTarget(element).scrollIntoView({ block: 'start', behavior: 'smooth' });
     onSelect?.();
   };
 

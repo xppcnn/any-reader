@@ -7,7 +7,7 @@ import type { Annotation } from '../../shared/types';
 import { safeDecode } from '../../shared/path';
 import { applyAnnotationHighlights } from '../annotations/highlight';
 import { estimateReadingMinutes } from '../format';
-import { tagBlocks } from '../progress';
+import { geometryTarget, tagBlocks } from '../progress';
 import { clearTextMarks } from '../text-marks';
 import type { TranslationStats } from '../translation/controller';
 import { useBilingualTranslation } from '../translation/useBilingualTranslation';
@@ -129,7 +129,7 @@ export function MdViewer({
     }
     const id = safeDecode(initialHash);
     const target = document.getElementById(id) ?? document.getElementById(initialHash);
-    target?.scrollIntoView({ block: 'start' });
+    if (target) geometryTarget(target).scrollIntoView({ block: 'start' });
   }, [docPath, initialHash, rendered.html]);
 
   useEffect(() => {

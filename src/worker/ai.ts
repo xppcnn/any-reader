@@ -45,6 +45,13 @@ function cleanText(value: unknown, max: number): string | null {
   return cleaned;
 }
 
+function cleanTruncatedText(value: unknown, max: number): string | null {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(TEXT_CONTROL, '');
+  return cleaned.length > max ? cleaned.slice(0, max) : cleaned;
+}
+
 export function isAiConfigured(env: Env): boolean {
   return Boolean(env.AI_BASE_URL && env.AI_MODEL && env.AI_API_KEY);
 }
@@ -116,7 +123,7 @@ export function validateAskInput(input: unknown): AskValidation {
       if (!item || typeof item !== 'object') return { ok: false, error: '历史消息格式错误' };
       const entry = item as Record<string, unknown>;
       const role = entry.role === 'user' || entry.role === 'assistant' ? entry.role : null;
-      const content = cleanText(entry.content, MAX_HISTORY_CHARS);
+      const content = cleanTruncatedText(entry.content, MAX_HISTORY_CHARS);
       if (!role || content === null || !content.trim()) return { ok: false, error: '历史消息格式错误' };
       history.push({ role, content });
     }

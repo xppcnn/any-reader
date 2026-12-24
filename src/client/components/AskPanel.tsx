@@ -1,4 +1,4 @@
-import { ArrowUp, Bookmark, Copy, History, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Bookmark, Copy, History, RotateCw, Sparkles, Square, Trash2, X } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
@@ -22,6 +22,13 @@ interface ChatMessage {
   content: string;
 }
 
+interface PendingTurn {
+  question: string;
+  summarizeDocument?: boolean;
+}
+
+const MAX_HISTORY_CHARS = 6000;
+const NEAR_BOTTOM_PX = 48;
 const TEXT_PROMPTS = ['解释这段', '举个例子', '翻译', '提炼要点'];
 const IMAGE_PROMPTS = ['讲讲这张图', '按步骤拆解', '结合上下文解释', '提取图中文字'];
 const FULL_SUMMARY_LABEL = '总结全文';
@@ -51,10 +58,13 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSaveToExcerpt, onUnauthorized }: AskPanelProps) {
+  const [activeTarget, setActiveTarget] = useState<AskTarget>(target);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedTurn, setFailedTurn] = useState<PendingTurn | null>(null);
+  const [lastTurn, setLastTurn] = useState<PendingTurn | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<QaHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -64,9 +74,14 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
   const [dismissing, setDismissing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sheetDragRef = useRef<{ pointerId: number; startY: number; lastY: number; lastTime: number; velocity: number } | null>(null);
   const dismissTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setActiveTarget(target);
+  }, [target]);
 
   useEffect(() => {
     const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
@@ -85,34 +100,70 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
   }, [input, historyOpen]);
 
   useEffect(() => {
+    if (historyOpen || !stickToBottomRef.current) return;
     const element = bodyRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [messages, streaming, historyOpen]);
+  }, [messages, streaming, error, historyOpen]);
 
-  const isFree = target.targetType === 'free';
-  const prompts = isFree ? [] : target.targetType === 'text' ? TEXT_PROMPTS : IMAGE_PROMPTS;
+  const handleBodyScroll = () => {
+    const element = bodyRef.current;
+    if (!element) return;
+    stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= NEAR_BOTTOM_PX;
+  };
+
+  const isFree = activeTarget.targetType === 'free';
+  const isDocument = activeTarget.targetType === 'document';
+  const showContextCard = !isFree && !isDocument;
+  const prompts = isFree || isDocument ? [] : activeTarget.targetType === 'text' ? TEXT_PROMPTS : IMAGE_PROMPTS;
 
   const sendPrompt = useCallback(
-    async (rawQuestion: string, options?: { summarizeDocument?: boolean }) => {
+    async (
+      rawQuestion: string,
+      options?: { summarizeDocument?: boolean; reuseLastUser?: boolean; replaceLastAssistant?: boolean },
+    ) => {
       const question = rawQuestion.trim();
       if (!question || streaming) return;
-      const useFullDoc = Boolean(options?.summarizeDocument && target.documentText);
+      const useFullDoc = Boolean(options?.summarizeDocument && activeTarget.documentText);
       const effectiveTarget: AskTarget = useFullDoc
         ? {
-            ...target,
+            ...activeTarget,
             targetType: 'document',
             quote: FULL_SUMMARY_LABEL,
-            surroundingText: target.documentText ?? '',
+            surroundingText: activeTarget.documentText ?? '',
           }
-        : target;
+        : activeTarget;
+      if (useFullDoc) setActiveTarget(effectiveTarget);
+
       setInput('');
       setError(null);
-      const prior = messages
+      setFailedTurn(null);
+      stickToBottomRef.current = true;
+
+      let baseMessages = messages;
+      if (options?.replaceLastAssistant && baseMessages.length >= 2 && baseMessages[baseMessages.length - 1]?.role === 'assistant') {
+        baseMessages = baseMessages.slice(0, -1);
+      }
+      const reusingUser = Boolean(
+        (options?.reuseLastUser || options?.replaceLastAssistant) &&
+          baseMessages.length >= 1 &&
+          baseMessages[baseMessages.length - 1]?.role === 'user',
+      );
+      const priorSource = reusingUser ? baseMessages.slice(0, -1) : baseMessages;
+      const prior = priorSource
         .filter((message) => message.content.trim())
         .slice(-12)
-        .map((message) => ({ role: message.role, content: message.content }));
+        .map((message) => ({
+          role: message.role,
+          content: message.content.length > MAX_HISTORY_CHARS ? message.content.slice(0, MAX_HISTORY_CHARS) : message.content,
+        }));
+
       const displayQuestion = useFullDoc ? FULL_SUMMARY_LABEL : question;
-      setMessages((prev) => [...prev, { role: 'user', content: displayQuestion }, { role: 'assistant', content: '' }]);
+      setLastTurn({ question, summarizeDocument: useFullDoc });
+      setMessages(
+        reusingUser
+          ? [...baseMessages, { role: 'assistant', content: '' }]
+          : [...baseMessages, { role: 'user', content: displayQuestion }, { role: 'assistant', content: '' }],
+      );
       setStreaming(true);
       const controller = new AbortController();
       abortRef.current = controller;
@@ -134,7 +185,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
             imageDataUrl: effectiveTarget.imageDataUrl,
             mermaidSource: effectiveTarget.mermaidSource,
             question: useFullDoc
-              ? target.documentTruncated
+              ? activeTarget.documentTruncated
                 ? `${FULL_SUMMARY_QUESTION}（注：文档过长，仅提供了前段正文）`
                 : FULL_SUMMARY_QUESTION
               : question,
@@ -182,6 +233,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
         return;
       }
       if (failed && !answer.trim()) {
+        setFailedTurn({ question, summarizeDocument: useFullDoc });
         setMessages((prev) => {
           const next = [...prev];
           const last = next[next.length - 1];
@@ -199,7 +251,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
         }
       }
     },
-    [docPath, messages, onAutoSave, onUnauthorized, streaming, target],
+    [activeTarget, docPath, messages, onAutoSave, onUnauthorized, streaming],
   );
 
   const stopStreaming = () => {
@@ -347,7 +399,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
             <Sparkles size={15} aria-hidden="true" />
           </span>
           <span className="ask-title">AI 伴读</span>
-          {!isFree ? <span className="ask-kind">{targetKindLabel(target)}</span> : null}
+          {!isFree ? <span className="ask-kind">{targetKindLabel(activeTarget)}</span> : null}
           <span style={{ flex: 1 }} />
           <button
             type="button"
@@ -366,7 +418,7 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
       </div>
 
         {historyOpen ? (
-          <div className="ask-body ask-history" ref={bodyRef}>
+          <div className="ask-body ask-history">
             <div className="ask-history-head">
               <button type="button" className="btn-ghost ask-history-back" onClick={() => setHistoryOpen(false)}>
                 ← 返回对话
@@ -399,30 +451,24 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
           </div>
         ) : (
           <>
-            {!isFree ? (
+            {showContextCard ? (
               <div className="ask-context">
-                {target.previewKind !== 'text' ? (
+                {activeTarget.previewKind !== 'text' ? (
                   <div className="ask-context-media">
-                    {target.previewKind === 'image' && target.previewSrc ? (
-                      <img src={target.previewSrc} alt="" />
+                    {activeTarget.previewKind === 'image' && activeTarget.previewSrc ? (
+                      <img src={activeTarget.previewSrc} alt="" />
                     ) : (
                       <Sparkles size={18} aria-hidden="true" />
                     )}
                   </div>
                 ) : null}
                 <div className="ask-context-info">
-                  <p className="ask-context-quote">{target.quote || target.assetKey || '（无原文）'}</p>
+                  <p className="ask-context-quote">{activeTarget.quote || activeTarget.assetKey || '（无原文）'}</p>
                 </div>
               </div>
             ) : null}
 
-            <div className="ask-body" ref={bodyRef}>
-              {error ? (
-                <div className="ask-error" role="alert">
-                  {error}
-                </div>
-              ) : null}
-
+            <div className="ask-body" ref={bodyRef} onScroll={handleBodyScroll}>
               {messages.map((message, index) => {
                 if (message.role === 'user') {
                   return (
@@ -431,7 +477,8 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                     </div>
                   );
                 }
-                const isStreamingMessage = streaming && index === messages.length - 1;
+                const isLastMessage = index === messages.length - 1;
+                const isStreamingMessage = streaming && isLastMessage;
                 if (!message.content && !isStreamingMessage) return null;
                 return (
                   <div className="ask-msg ask-msg-assistant" key={index}>
@@ -457,7 +504,23 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                           <Copy size={14} aria-hidden="true" />
                           复制
                         </button>
-                        {!isFree ? (
+                        {isLastMessage && lastTurn ? (
+                          <button
+                            type="button"
+                            className="btn-ghost ask-action-btn"
+                            disabled={streaming}
+                            onClick={() =>
+                              void sendPrompt(lastTurn.question, {
+                                summarizeDocument: lastTurn.summarizeDocument,
+                                replaceLastAssistant: true,
+                              })
+                            }
+                          >
+                            <RotateCw size={13} aria-hidden="true" />
+                            重新生成
+                          </button>
+                        ) : null}
+                        {showContextCard ? (
                           <button
                             type="button"
                             className="btn-primary ask-action-btn"
@@ -473,6 +536,28 @@ export function AskPanel({ target, docPath, onClose, onToast, onAutoSave, onSave
                   </div>
                 );
               })}
+
+              {error ? (
+                <div className="ask-error" role="alert">
+                  <span className="ask-error-text">{error}</span>
+                  {failedTurn ? (
+                    <button
+                      type="button"
+                      className="btn-ghost ask-retry-btn"
+                      disabled={streaming}
+                      onClick={() =>
+                        void sendPrompt(failedTurn.question, {
+                          summarizeDocument: failedTurn.summarizeDocument,
+                          reuseLastUser: true,
+                        })
+                      }
+                    >
+                      <RotateCw size={13} aria-hidden="true" />
+                      重试
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             <div className="ask-composer">

@@ -114,12 +114,21 @@ export function isDirectChildDoc(path: string, folderPrefix: string): boolean {
   return rest.length > 0 && !rest.includes('/');
 }
 
+/** Matches direct or nested docs inside a book folder while ignoring hidden dot-segments (e.g. `.assets/`). */
+export function isBookDescendantDoc(path: string, folderPrefix: string): boolean {
+  if (!folderPrefix.endsWith('/')) return false;
+  if (!path.startsWith(folderPrefix)) return false;
+  const rest = path.slice(folderPrefix.length);
+  if (!rest) return false;
+  return rest.split('/').every((segment) => segment.length > 0 && !segment.startsWith('.'));
+}
+
 export interface FolderProgress {
   started: number;
   last: ProgressEntry;
 }
 
-/** Aggregates direct child progress records of one folder book. */
+/** Aggregates progress records of direct and nested documents inside one folder book. */
 export function folderProgress(
   entries: ProgressEntry[],
   folderPrefix: string,
@@ -129,7 +138,7 @@ export function folderProgress(
   let started = 0;
   let last: ProgressEntry | null = null;
   for (const entry of entries) {
-    if (!isDirectChildDoc(entry.path, folderPrefix)) continue;
+    if (!isBookDescendantDoc(entry.path, folderPrefix)) continue;
     if (!isProgressStarted(entry)) continue;
     started += 1;
     if (!last || entry.updatedAt > last.updatedAt) last = entry;
@@ -137,14 +146,23 @@ export function folderProgress(
   return last ? { started, last } : null;
 }
 
-export function folderMetaLabel(progress: FolderProgress | null, totalDocs: number, now: number): string | null {
+export function folderMetaLabel(
+  progress: FolderProgress | null,
+  totalDocs: number,
+  now: number,
+  hasSubfolders = false,
+): string | null {
   if (!progress) return null;
-  const total = Math.max(totalDocs, progress.started);
   const relative = formatRelativeTime(progress.last.updatedAt, now);
-  return `已读 ${progress.started} / ${total} 篇 · ${relative === '刚刚' ? '刚刚' : `上次 ${relative}`}`;
+  const timeText = relative === '刚刚' ? '刚刚' : `上次 ${relative}`;
+  if (hasSubfolders) {
+    return `已读 ${progress.started} 篇 · ${timeText}`;
+  }
+  const total = Math.max(totalDocs, progress.started);
+  return `已读 ${progress.started} / ${total} 篇 · ${timeText}`;
 }
 
-/** Picks the newest started direct child document to resume when a folder book is opened. */
+/** Picks the newest started document inside a folder book (direct or nested) to resume. */
 export function selectResumeDoc(entries: ProgressEntry[], folderPrefix: string): string | null {
   const progress = folderProgress(entries, folderPrefix);
   return progress ? progress.last.path : null;
@@ -162,7 +180,7 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, Math.round(value * 100) / 100));
 }
 
-function geometryTarget(element: HTMLElement): HTMLElement {
+export function geometryTarget(element: HTMLElement): HTMLElement {
   if (element.getAttribute('data-tr-orig-hidden') === '1') {
     const next = element.nextElementSibling;
     if (next instanceof HTMLElement && next.hasAttribute('data-bilingual-tr') && !next.hidden) {
@@ -170,6 +188,11 @@ function geometryTarget(element: HTMLElement): HTMLElement {
     }
   }
   return element;
+}
+
+function isAtScrollBottom(scroller: HTMLElement): boolean {
+  const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+  return maxScroll > 0 && maxScroll - scroller.scrollTop <= 16;
 }
 
 function relativeMetrics(scroller: HTMLElement, elements: HTMLElement[], anchorFor: (el: HTMLElement, i: number) => string): BlockMetric[] {
@@ -191,6 +214,11 @@ export function measureScroller(scroller: HTMLElement, kind: ProgressKind): Prog
     const pages = Array.from(scroller.querySelectorAll<HTMLElement>('[data-pdf-page]'));
     const metrics = relativeMetrics(scroller, pages, (el, i) => `page-${el.dataset.pdfPage ?? i + 1}`);
     if (metrics.length === 0) return { kind, anchor: 'pdf', index: 1, fraction: 0, total: 0 };
+    if (isAtScrollBottom(scroller)) {
+      const lastPage = pages[pages.length - 1];
+      const lastNumber = Number(lastPage?.dataset.pdfPage ?? pages.length);
+      return { kind, anchor: 'pdf', index: lastNumber, fraction: 1, total: pages.length };
+    }
     const found = computeAnchorFromMetrics(metrics, lineOffsetFor(scroller));
     const pageEl = pages[found.index];
     const pageNumber = Number(pageEl?.dataset.pdfPage ?? found.index + 1);
@@ -211,6 +239,10 @@ export function measureScroller(scroller: HTMLElement, kind: ProgressKind): Prog
   );
   const metrics = relativeMetrics(scroller, blocks, (el, i) => el.getAttribute('data-block-id') ?? `block-${i}`);
   if (metrics.length === 0) return { kind, anchor: 'block-0', index: 0, fraction: 0, total: 0 };
+  if (isAtScrollBottom(scroller)) {
+    const lastIndex = metrics.length - 1;
+    return { kind, anchor: metrics[lastIndex]!.anchor, index: lastIndex, fraction: 1, total: metrics.length };
+  }
   const found = computeAnchorFromMetrics(metrics, lineOffsetFor(scroller));
   return { kind, anchor: found.anchor, index: found.index, fraction: found.fraction, total: metrics.length };
 }

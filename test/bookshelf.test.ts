@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bookCrumb, buildShelfBooks, countDirectDocs, resolveFirstDoc, stripExtension } from '../src/client/bookshelf';
+import { bookCrumb, buildShelfBooks, countDirectDocs, formatFolderCountLabel, resolveFirstDoc, stripExtension } from '../src/client/bookshelf';
 import type { TreeResponse } from '../src/shared/types';
 
 const tree = (prefix: string, folders: string[], files: Array<[string, number?]>): TreeResponse => ({
@@ -40,6 +40,13 @@ describe('buildShelfBooks', () => {
 describe('countDirectDocs', () => {
   it('counts direct files only', () => {
     expect(countDirectDocs(tree('book/', ['sub'], [['01.md'], ['02.md']]))).toBe(2);
+  });
+
+  it('formats folder summary labels cleanly for nested subfolder books', () => {
+    expect(formatFolderCountLabel({ files: 0, folders: 3 })).toBe('3 个子目录');
+    expect(formatFolderCountLabel({ files: 2, folders: 3 })).toBe('2 篇文档 · 3 个子目录');
+    expect(formatFolderCountLabel({ files: 5, folders: 0 })).toBe('5 篇文档');
+    expect(formatFolderCountLabel({ files: 0, folders: 0 })).toBe('0 篇文档');
   });
 });
 

@@ -1,8 +1,8 @@
-import { Bookmark, BookOpen, Languages, ListTree, Settings, Sparkles, X } from 'lucide-react';
+import { Bookmark, BookOpen, Languages, ListTree, RotateCw, Settings, Sparkles, WifiOff, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TranslationMode } from '../shared/translation';
-import type { Annotation, AnnotationQAEntry } from '../shared/types';
+import type { Annotation, AnnotationColor, AnnotationQAEntry } from '../shared/types';
 import type { SelectionPayload } from './annotations/selection';
 import { isValidKey } from '../shared/path';
 import {
@@ -62,7 +62,7 @@ const TranslationBar = lazy(() => import('./components/TranslationBar').then((m)
 const THEME_KEY = 'any-reader:theme';
 const FONT_KEY = 'any-reader:font-size';
 
-type AuthState = 'loading' | 'authenticated' | 'unauthenticated';
+type AuthState = 'loading' | 'authenticated' | 'unauthenticated' | 'offline';
 type Theme = 'light' | 'dark';
 
 function escapeSelector(value: string): string {
@@ -97,6 +97,7 @@ export default function App() {
   const [username, setUsername] = useState('owner');
   const [docPath, setDocPath] = useState<string | null>(initial.file);
   const [docHash, setDocHash] = useState<string | null>(initial.hash);
+  const [suppressRestore, setSuppressRestore] = useState(false);
   const [docState, setDocState] = useState<DocState>({ status: 'idle' });
   const [reloadToken, setReloadToken] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -164,6 +165,28 @@ export default function App() {
     window.history.replaceState({}, '', (query ? `/?${query}` : '/') + window.location.hash);
   }, [initialClipUrls]);
 
+  const checkAuth = useCallback(() => {
+    setAuth((prev) => (prev === 'authenticated' ? prev : 'loading'));
+    fetchMe()
+      .then((me) => {
+        if (me.authenticated) {
+          setUsername(me.username ?? 'owner');
+          setAiEnabled(Boolean(me.features?.ai));
+          setAuth('authenticated');
+        } else {
+          setAiEnabled(false);
+          setAuth('unauthenticated');
+        }
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiRequestError && error.status === 0) {
+          setAuth('offline');
+          return;
+        }
+        setAuth('unauthenticated');
+      });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     fetchMe()
@@ -178,8 +201,13 @@ export default function App() {
           setAuth('unauthenticated');
         }
       })
-      .catch(() => {
-        if (!cancelled) setAuth('unauthenticated');
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        if (error instanceof ApiRequestError && error.status === 0) {
+          setAuth('offline');
+          return;
+        }
+        setAuth('unauthenticated');
       });
     return () => {
       cancelled = true;
@@ -187,10 +215,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (auth !== 'offline') return;
+    const onOnline = () => checkAuth();
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [auth, checkAuth]);
+
+  useEffect(() => {
     const onPopState = () => {
       const next = parseReaderLocation(window.location.search, window.location.hash);
       setDocPath(next.file);
       setDocHash(next.hash);
+      setSuppressRestore(false);
       setDocState(next.file ? { status: 'loading' } : { status: 'idle' });
       setTrBarOpen(false);
       setTrMode('original');
@@ -245,10 +281,11 @@ export default function App() {
     };
   }, [auth, docPath, reloadToken, handleUnauthorized]);
 
-  const openDoc = useCallback((path: string, hash?: string) => {
+  const openDoc = useCallback((path: string, hash?: string, options?: { suppressRestore?: boolean }) => {
     if (!isValidKey(path)) return;
     setDocPath(path);
     setDocHash(hash ?? null);
+    setSuppressRestore(Boolean(options?.suppressRestore));
     setDocState({ status: 'loading' });
     setTrBarOpen(false);
     setTrMode('original');
@@ -262,6 +299,7 @@ export default function App() {
   const openShelf = useCallback(() => {
     setDocPath(null);
     setDocHash(null);
+    setSuppressRestore(false);
     setDocState({ status: 'idle' });
     setTrBarOpen(false);
     setTrMode('original');
@@ -333,6 +371,7 @@ export default function App() {
       docState.status === 'ready' &&
       (docKind === 'unsupported' || viewerReady),
     hasHash: Boolean(docHash),
+    suppressRestore,
     onUnauthorized: handleUnauthorized,
   });
 
@@ -371,9 +410,9 @@ export default function App() {
   }, [auth, docPath, handleUnauthorized]);
 
   const handleCreateSelection = useCallback(
-    async (payload: SelectionPayload) => {
+    async (payload: SelectionPayload, color?: AnnotationColor) => {
       if (!docPath || !docKind || docKind === 'unsupported') return;
-      const created = await createAnnotationApi({ docPath, docKind, ...payload });
+      const created = await createAnnotationApi({ docPath, docKind, ...payload, ...(color ? { color } : {}) });
       setAnnotations((prev) => [created, ...prev]);
     },
     [docPath, docKind],
@@ -404,6 +443,12 @@ export default function App() {
     },
     [notify],
   );
+
+  const handleUpdateColor = useCallback(async (id: string, color: AnnotationColor) => {
+    const updated = await updateAnnotationApi(id, { color });
+    setAnnotations((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    setBubble((prev) => (prev && prev.annotation.id === id ? { ...prev, annotation: updated } : prev));
+  }, []);
 
   const handleDeleteAnnotation = useCallback(
     async (id: string) => {
@@ -471,43 +516,69 @@ export default function App() {
     trHandleRef.current = handle;
   }, []);
 
-  const jumpToAnnotation = useCallback((annotation: Annotation) => {
-    if (annotation.targetType === 'text') {
-      setTrMode((current) => (current === 'translated' ? 'bilingual' : current));
-    }
-    const flash = (element: Element) => {
-      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      element.classList.add('is-flash');
-      window.setTimeout(() => element.classList.remove('is-flash'), 1600);
-    };
-    const pageMatch = /^page-(\d+)$/.exec(annotation.blockAnchor);
-    if (pageMatch && pdfControllerRef.current) pdfControllerRef.current.gotoPage(Number(pageMatch[1]));
-    const selector = `[data-annotation-id="${escapeSelector(annotation.id)}"]`;
-    const blockSelector = `[data-block-id="${escapeSelector(annotation.blockAnchor)}"]`;
-    let attempts = 0;
-    const locate = () => {
-      const mark = document.querySelector<HTMLElement>(selector);
-      if (mark && mark.getClientRects().length > 0) {
-        flash(mark);
+  const jumpToAnnotation = useCallback(
+    (annotation: Annotation) => {
+      if (unresolvedIds.has(annotation.id)) {
+        notify('原文已变更，无法定位');
+        setBubble(null);
+        setDrawer(null);
         return;
       }
-      if (attempts === 2 || attempts === 12) {
-        const block = document.querySelector<HTMLElement>(blockSelector);
-        if (block && block.getClientRects().length > 0) block.scrollIntoView({ block: 'start' });
+      if (annotation.targetType === 'text') {
+        setTrMode((current) => (current === 'translated' ? 'bilingual' : current));
       }
-      attempts += 1;
-      if (attempts < 30) window.setTimeout(locate, 80);
-    };
-    window.setTimeout(locate, 30);
-    setBubble(null);
-    setDrawer(null);
-  }, []);
+      const flash = (element: Element) => {
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        element.classList.add('is-flash');
+        window.setTimeout(() => element.classList.remove('is-flash'), 1600);
+      };
+      const pageMatch = /^page-(\d+)$/.exec(annotation.blockAnchor);
+      if (pageMatch && pdfControllerRef.current) pdfControllerRef.current.gotoPage(Number(pageMatch[1]));
+      if (annotation.targetType === 'pdf_page' && pageMatch) {
+        const pageSelector = `[data-pdf-page="${pageMatch[1]}"]`;
+        let attempts = 0;
+        const locatePage = () => {
+          const pageEl = document.querySelector<HTMLElement>(pageSelector);
+          if (pageEl && pageEl.getClientRects().length > 0) {
+            flash(pageEl);
+            return;
+          }
+          attempts += 1;
+          if (attempts < 40) window.setTimeout(locatePage, 100);
+        };
+        window.setTimeout(locatePage, 40);
+        setBubble(null);
+        setDrawer(null);
+        return;
+      }
+      const selector = `[data-annotation-id="${escapeSelector(annotation.id)}"]`;
+      const blockSelector = `[data-block-id="${escapeSelector(annotation.blockAnchor)}"]`;
+      let attempts = 0;
+      const locate = () => {
+        const mark = document.querySelector<HTMLElement>(selector);
+        if (mark && mark.getClientRects().length > 0) {
+          flash(mark);
+          return;
+        }
+        if (attempts === 2 || attempts === 12) {
+          const block = document.querySelector<HTMLElement>(blockSelector);
+          if (block && block.getClientRects().length > 0) block.scrollIntoView({ block: 'start' });
+        }
+        attempts += 1;
+        if (attempts < 50) window.setTimeout(locate, 100);
+      };
+      window.setTimeout(locate, 30);
+      setBubble(null);
+      setDrawer(null);
+    },
+    [notify, unresolvedIds],
+  );
 
   const handleOpenGlobalAnnotation = useCallback(
     (annotation: Annotation) => {
       pendingJumpRef.current = annotation;
       setShelfAnnotations(false);
-      openDoc(annotation.docPath);
+      openDoc(annotation.docPath, undefined, { suppressRestore: true });
     },
     [openDoc],
   );
@@ -581,6 +652,23 @@ export default function App() {
     openAsk(contextForFreeAsk(docPath, fullContent));
   }, [docPath, docState, openAsk]);
 
+  const handleToggleDesktopAsk = useCallback(() => {
+    if (askTarget) closeAsk();
+    else handleOpenFreeAsk();
+  }, [askTarget, closeAsk, handleOpenFreeAsk]);
+
+  useEffect(() => {
+    if (auth !== 'authenticated' || !docPath || !aiEnabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        handleToggleDesktopAsk();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [aiEnabled, auth, docPath, handleToggleDesktopAsk]);
+
   const handleAutoSaveQa = useCallback(
     async ({ target, question, answer }: { target: AskTarget; question: string; answer: string }) => {
       if (!docPath) return;
@@ -639,6 +727,24 @@ export default function App() {
 
   if (auth === 'loading') {
     return <div className="boot-screen">正在验证登录状态…</div>;
+  }
+
+  if (auth === 'offline') {
+    return (
+      <div className="boot-screen offline-screen" role="status">
+        <div className="offline-card">
+          <span className="offline-icon" aria-hidden="true">
+            <WifiOff size={26} />
+          </span>
+          <h1 className="offline-title">当前处于离线状态</h1>
+          <p className="offline-desc">暂时无法连接服务器，恢复联网后将自动重连，也可以手动重试。</p>
+          <button type="button" className="btn-primary offline-retry-btn" onClick={checkAuth}>
+            <RotateCw size={14} aria-hidden="true" />
+            重新连接
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (auth === 'unauthenticated') {
@@ -884,6 +990,8 @@ export default function App() {
             onOpenShelf={openShelf}
             onOpenBook={openBookDefault}
             onOpenClips={() => setClipsOpen(true)}
+            askOpen={Boolean(askTarget)}
+            onOpenAsk={aiEnabled ? handleToggleDesktopAsk : undefined}
             annotationsOpen={annotationsOpen}
             annotationsCount={annotations.length}
             onToggleAnnotations={toggleAnnotationsPanel}
@@ -955,6 +1063,7 @@ export default function App() {
               top={bubble.top}
               left={bubble.left}
               onSaveNote={(note) => handleUpdateNote(bubble.annotation.id, note)}
+              onChangeColor={(color) => handleUpdateColor(bubble.annotation.id, color)}
               onDelete={() => handleDeleteAnnotation(bubble.annotation.id)}
               onClose={() => setBubble(null)}
             />

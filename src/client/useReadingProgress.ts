@@ -10,6 +10,7 @@ export interface UseReadingProgressOptions {
   kind: TrackableKind | null;
   ready: boolean;
   hasHash: boolean;
+  suppressRestore?: boolean;
   onUnauthorized: () => void;
 }
 
@@ -24,7 +25,14 @@ function snapshotFromEntry(entry: Pick<ProgressEntry, 'anchor' | 'index' | 'frac
   return { anchor: entry.anchor, index: entry.index, fraction: entry.fraction, total: entry.total };
 }
 
-export function useReadingProgress({ docPath, kind, ready, hasHash, onUnauthorized }: UseReadingProgressOptions) {
+export function useReadingProgress({
+  docPath,
+  kind,
+  ready,
+  hasHash,
+  suppressRestore = false,
+  onUnauthorized,
+}: UseReadingProgressOptions) {
   const [restoredNotice, setRestoredNotice] = useState(false);
   const lastSavedRef = useRef<SavedSnapshot | null>(null);
   const userInteractedRef = useRef(false);
@@ -48,20 +56,26 @@ export function useReadingProgress({ docPath, kind, ready, hasHash, onUnauthoriz
     let cancelled = false;
     let timer: number | null = null;
     let lastCurrent: (SavedSnapshot & { kind: ProgressKind }) | null = null;
+    let lastScrollTop = 0;
     const cleanups: Array<() => void> = [];
     lastSavedRef.current = null;
     setRestoredNotice(false);
 
     const measure = () => {
       const m = measureScroller(scroller, trackKind);
-      if (m.total > 0) lastCurrent = m;
+      if (m.total > 0) {
+        lastCurrent = m;
+        if (scroller.scrollHeight > scroller.clientHeight) {
+          lastScrollTop = scroller.scrollTop;
+        }
+      }
       return m;
     };
 
     const flush = (keepalive = false) => {
       if (!lastCurrent) return;
       // Reading at the very top never creates or overwrites progress.
-      if (scroller.scrollTop <= 24) return;
+      if (lastScrollTop <= 24) return;
       const m = lastCurrent;
       if (!isProgressStarted({ kind: m.kind, index: m.index, fraction: m.fraction })) return;
       const prev = lastSavedRef.current;
@@ -125,7 +139,7 @@ export function useReadingProgress({ docPath, kind, ready, hasHash, onUnauthoriz
 
     const finishSetup = (entry: ProgressEntry | null) => {
       if (cancelled) return;
-      if (entry && !hasHash && isProgressStarted(entry)) {
+      if (entry && !hasHash && !suppressRestore && isProgressStarted(entry)) {
         const ok = restoreScroller(scroller, trackKind, entry);
         if (ok) {
           lastSavedRef.current = snapshotFromEntry(entry);
@@ -138,7 +152,10 @@ export function useReadingProgress({ docPath, kind, ready, hasHash, onUnauthoriz
           cleanups.push(() => window.clearTimeout(timerA));
           cleanups.push(() => window.clearTimeout(timerB));
           for (const img of Array.from(scroller.querySelectorAll('img'))) {
-            if (!img.complete) img.addEventListener('load', recorrect, { once: true });
+            if (!img.complete) {
+              img.addEventListener('load', recorrect, { once: true });
+              cleanups.push(() => img.removeEventListener('load', recorrect));
+            }
           }
         }
       }
@@ -172,11 +189,13 @@ export function useReadingProgress({ docPath, kind, ready, hasHash, onUnauthoriz
     return () => {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
-      measure();
+      if (scroller.scrollHeight > scroller.clientHeight && scroller.scrollTop > 0) {
+        measure();
+      }
       flush(true);
       for (const cleanup of cleanups) cleanup();
     };
-  }, [docPath, kind, ready, hasHash, onUnauthorized]);
+  }, [docPath, kind, ready, hasHash, suppressRestore, onUnauthorized]);
 
   const dismissNotice = useCallback(() => setRestoredNotice(false), []);
 

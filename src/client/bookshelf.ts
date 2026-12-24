@@ -43,6 +43,21 @@ export function countDirectDocs(tree: TreeResponse): number {
   return tree.files.length;
 }
 
+export interface FolderSummary {
+  files: number;
+  folders: number;
+}
+
+export function folderSummary(tree: TreeResponse): FolderSummary {
+  return { files: tree.files.length, folders: tree.folders.length };
+}
+
+export function formatFolderCountLabel(summary: FolderSummary): string {
+  if (summary.files > 0 && summary.folders > 0) return `${summary.files} 篇文档 · ${summary.folders} 个子目录`;
+  if (summary.files === 0 && summary.folders > 0) return `${summary.folders} 个子目录`;
+  return `${summary.files} 篇文档`;
+}
+
 export type TreeFetcher = (prefix: string) => Promise<TreeResponse>;
 
 /**

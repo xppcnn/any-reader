@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import {
   computeAnchorFromMetrics,
   folderMetaLabel,
   folderProgress,
   formatRelativeTime,
   isProgressStarted,
+  measureScroller,
   progressPercent,
   progressText,
   resolveAnchorIndex,
@@ -13,7 +17,16 @@ import {
   singleMetaLabel,
   tagBlocks,
 } from '../src/client/progress';
+import { useReadingProgress } from '../src/client/useReadingProgress';
 import type { ProgressEntry } from '../src/shared/types';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.innerHTML = '';
+});
 
 const entry = (over: Partial<ProgressEntry> = {}): ProgressEntry => ({
   path: 'book/01.md',
@@ -118,15 +131,17 @@ describe('folder progress aggregation', () => {
     entry({ path: 'book/02.md', index: 0, fraction: 0.5, updatedAt: 300 }),
     entry({ path: 'book/03.md', index: 0, fraction: 0.01, updatedAt: 400 }),
     entry({ path: 'book/sub/04.md', index: 5, fraction: 0, updatedAt: 500 }),
+    entry({ path: 'book/.assets/hidden.md', index: 5, fraction: 0, updatedAt: 800 }),
     entry({ path: 'other/01.md', index: 5, fraction: 0, updatedAt: 900 }),
   ];
 
-  it('aggregates only direct child docs of the folder', () => {
+  it('aggregates direct and nested docs of the folder while ignoring hidden paths', () => {
     const progress = folderProgress(entries, 'book/', 51, 400);
     expect(progress).not.toBeNull();
-    expect(progress!.started).toBe(2);
-    expect(progress!.last?.path).toBe('book/02.md');
-    expect(folderMetaLabel(progress, 51, 400)).toBe('已读 2 / 51 篇 · 刚刚');
+    expect(progress!.started).toBe(3);
+    expect(progress!.last?.path).toBe('book/sub/04.md');
+    expect(folderMetaLabel(progress, 51, 500)).toBe('已读 3 / 51 篇 · 刚刚');
+    expect(folderMetaLabel(progress, 0, 500, true)).toBe('已读 3 篇 · 刚刚');
   });
 
   it('returns null when nothing has been started in the folder', () => {
@@ -134,8 +149,199 @@ describe('folder progress aggregation', () => {
     expect(folderMetaLabel(null, 51, 400)).toBeNull();
   });
 
-  it('selects the newest started direct child doc for resume', () => {
-    expect(selectResumeDoc(entries, 'book/')).toBe('book/02.md');
+  it('selects the newest started nested or direct doc for resume', () => {
+    expect(selectResumeDoc(entries, 'book/')).toBe('book/sub/04.md');
     expect(selectResumeDoc(entries, 'empty/')).toBeNull();
+  });
+});
+
+describe('bottom-of-scroll completion measurement', () => {
+  it('marks markdown as 100% completed when scrolled to the bottom even if top reference line sits on an earlier block', () => {
+    const scroller = document.createElement('div');
+    scroller.innerHTML = '<div class="md-content"><p>p0</p><p>p1</p><p>p2</p><p>p3</p></div>';
+    document.body.appendChild(scroller);
+    Object.defineProperty(scroller, 'clientHeight', { value: 600, configurable: true });
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(scroller, 'scrollTop', { value: 595, configurable: true });
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600, x: 0, y: 0, toJSON: () => ({}) });
+    const blocks = Array.from(scroller.querySelectorAll('.md-content > p'));
+    blocks.forEach((el, idx) => {
+      el.getBoundingClientRect = () => ({
+        top: idx * 300 - 595,
+        bottom: (idx + 1) * 300 - 595,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 300,
+        x: 0,
+        y: idx * 300 - 595,
+        toJSON: () => ({}),
+      });
+    });
+
+    const m = measureScroller(scroller, 'markdown');
+    expect(m.index).toBe(3);
+    expect(m.fraction).toBe(1);
+    expect(progressPercent(m)).toBe(100);
+    expect(progressText(m)).toBe('已读完');
+  });
+
+  it('marks pdf as 100% completed when scrolled to the bottom', () => {
+    const scroller = document.createElement('div');
+    scroller.innerHTML = '<div data-pdf-page="1"></div><div data-pdf-page="2"></div><div data-pdf-page="3"></div>';
+    document.body.appendChild(scroller);
+    Object.defineProperty(scroller, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(scroller, 'scrollHeight', { value: 2400, configurable: true });
+    Object.defineProperty(scroller, 'scrollTop', { value: 1600, configurable: true });
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 800, width: 800, height: 800, x: 0, y: 0, toJSON: () => ({}) });
+    const pages = Array.from(scroller.querySelectorAll('[data-pdf-page]'));
+    pages.forEach((el, idx) => {
+      el.getBoundingClientRect = () => ({
+        top: idx * 800 - 1600,
+        bottom: (idx + 1) * 800 - 1600,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 800,
+        x: 0,
+        y: idx * 800 - 1600,
+        toJSON: () => ({}),
+      });
+    });
+
+    const m = measureScroller(scroller, 'pdf');
+    expect(m.index).toBe(3);
+    expect(m.fraction).toBe(1);
+    expect(progressPercent(m)).toBe(100);
+  });
+});
+
+describe('useReadingProgress', () => {
+  it('flushes last measured progress on unmount even if scroller.scrollTop collapses to 0 during teardown', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/progress') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify({ progress: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, updatedAt: Date.now() }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const scroller = document.createElement('div');
+    scroller.className = 'article-scroll';
+    scroller.innerHTML = '<div class="md-content"><p>p0</p><p>p1</p><p>p2</p></div>';
+    document.body.appendChild(scroller);
+
+    let scrollTopVal = 0;
+    Object.defineProperty(scroller, 'clientHeight', { value: 400, configurable: true });
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => scrollTopVal,
+      set: (v: number) => {
+        scrollTopVal = v;
+      },
+      configurable: true,
+    });
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400, x: 0, y: 0, toJSON: () => ({}) });
+    const blocks = Array.from(scroller.querySelectorAll('.md-content > p'));
+    blocks.forEach((el, idx) => {
+      el.getBoundingClientRect = () => ({
+        top: idx * 400 - scrollTopVal,
+        bottom: (idx + 1) * 400 - scrollTopVal,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 400,
+        x: 0,
+        y: idx * 400 - scrollTopVal,
+        toJSON: () => ({}),
+      });
+    });
+
+    const noop = () => {};
+    function Harness({ docPath, suppressRestore = false }: { docPath: string | null; suppressRestore?: boolean }) {
+      useReadingProgress({ docPath, kind: 'markdown', ready: true, hasHash: false, suppressRestore, onUnauthorized: noop });
+      return null;
+    }
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(createElement(Harness, { docPath: 'book/ch1.md' }));
+    });
+
+    // User scrolls down, then immediately unmounts before 800ms debounce while DOM collapses scrollTop to 0.
+    scrollTopVal = 450;
+    await act(async () => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    // Simulate DOM collapse right before cleanup runs.
+    scroller.innerHTML = '<div class="doc-state">loading</div>';
+    scrollTopVal = 0;
+
+    await act(async () => {
+      root.unmount();
+    });
+
+    const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(putCalls.length).toBe(1);
+    const body = JSON.parse(String(putCalls[0]![1]?.body)) as { path: string; index: number };
+    expect(body.path).toBe('book/ch1.md');
+    expect(body.index).toBe(1);
+  });
+
+  it('skips initial restore when suppressRestore is true', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          progress: entry({ path: 'book/ch1.md', anchor: 'block-2', index: 2, fraction: 0.5, total: 3 }),
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const scroller = document.createElement('div');
+    scroller.className = 'article-scroll';
+    scroller.innerHTML = '<div class="md-content"><p>p0</p><p>p1</p><p>p2</p></div>';
+    document.body.appendChild(scroller);
+    let scrollTopVal = 0;
+    Object.defineProperty(scroller, 'clientHeight', { value: 400, configurable: true });
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => scrollTopVal,
+      set: (v: number) => {
+        scrollTopVal = v;
+      },
+      configurable: true,
+    });
+
+    const noop = () => {};
+    let notice = false;
+    function Harness() {
+      const state = useReadingProgress({
+        docPath: 'book/ch1.md',
+        kind: 'markdown',
+        ready: true,
+        hasHash: false,
+        suppressRestore: true,
+        onUnauthorized: noop,
+      });
+      notice = state.restoredNotice;
+      return null;
+    }
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    expect(scrollTopVal).toBe(0);
+    expect(notice).toBe(false);
+    await act(async () => {
+      root.unmount();
+    });
   });
 });

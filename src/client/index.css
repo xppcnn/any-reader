@@ -672,6 +672,49 @@ input {
   color: var(--color-text-secondary);
   background: var(--color-bg);
 }
+.offline-screen {
+  padding: 24px;
+  box-sizing: border-box;
+}
+.offline-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
+  padding: 28px 24px;
+  text-align: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+}
+.offline-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  background: var(--color-inset);
+  color: var(--color-text-secondary);
+}
+.offline-title {
+  margin: 4px 0 0;
+  font: 600 17px/1.4 var(--font-ui);
+  color: var(--color-text);
+}
+.offline-desc {
+  margin: 0 0 8px;
+  font: var(--type-small);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+.offline-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 
 .doc {
   font-family: var(--font-reading);
@@ -2348,18 +2391,34 @@ input {
 .pdf-pages {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .pdf-page {
   position: relative;
   flex-shrink: 0;
+  margin: 0 auto;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 6px;
   overflow: hidden;
   box-shadow: var(--shadow-control);
+}
+.pdf-page.is-flash {
+  animation: pdfPageFlash 1.5s ease-out;
+}
+@keyframes pdfPageFlash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 3px var(--color-accent), var(--shadow-control);
+  }
+  100% {
+    box-shadow: var(--shadow-control);
+  }
 }
 .pdf-page-placeholder {
   display: grid;
@@ -2791,12 +2850,29 @@ mark.pdf-search-hit.is-current {
     padding: 6px 8px;
     gap: 4px;
   }
-  .pdf-fit-btn {
+  .pdf-toolbar-group {
+    gap: 4px;
+  }
+  .pdf-fit-btn,
+  .pdf-ask-btn {
     padding: 0 6px;
+  }
+  .pdf-page-input,
+  .pdf-search-input {
+    font-size: 16px;
   }
 }
 
 @media (max-width: 640px) {
+  .pdf-btn-label {
+    display: none;
+  }
+  .pdf-zoom {
+    min-width: 40px;
+  }
+  .pdf-page-input {
+    width: 48px;
+  }
   .login-page {
     padding: 72px 16px 32px;
   }
@@ -2999,6 +3075,86 @@ mark.reader-highlight.is-flash {
 .annotation-save-btn {
   height: 30px;
   font-size: 12.5px;
+}
+
+/* 3-color highlight controls */
+.selection-bar-colors,
+.highlight-color-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.selection-bar-colors {
+  padding: 0 6px 0 2px;
+}
+.highlight-color-dot {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.highlight-color-dot:hover {
+  transform: scale(1.12);
+}
+.highlight-color-dot.color-yellow,
+.annotation-color-badge.color-yellow {
+  background: #f0ca59;
+}
+.highlight-color-dot.color-green,
+.annotation-color-badge.color-green {
+  background: #7bc47f;
+}
+.highlight-color-dot.color-blue,
+.annotation-color-badge.color-blue {
+  background: #7aa7e8;
+}
+.highlight-color-dot.is-active {
+  border-color: var(--color-text);
+}
+.selection-bar .highlight-color-dot.is-active {
+  border-color: #ffffff;
+}
+.annotation-color-badge {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.annotation-color-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.annotations-view-tools .annotation-color-filters {
+  margin-bottom: 0;
+}
+.annotation-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font: 500 12px/1 var(--font-ui);
+  cursor: pointer;
+}
+.annotation-filter-chip:hover {
+  border-color: var(--color-text-muted);
+  color: var(--color-text);
+}
+.annotation-filter-chip.is-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
 }
 
 /* image hover bar / sheet / lightbox */
@@ -3801,12 +3957,26 @@ mark.reader-highlight.is-flash {
   font-size: 12.5px;
 }
 .ask-error {
-  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
   border-radius: 8px;
   background: var(--color-danger-soft);
   border: 1px solid var(--color-danger-border);
   color: var(--color-danger);
   font: 400 12.5px/1.5 var(--font-ui);
+}
+.ask-error-text {
+  min-width: 0;
+  word-break: break-word;
+}
+.ask-retry-btn {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 .ask-panel-grabber {
   display: none;
