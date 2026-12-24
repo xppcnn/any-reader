@@ -9,12 +9,19 @@ function dom(html: string): HTMLElement {
 }
 
 describe('renderMarkdown math', () => {
-  it('renders inline and block KaTeX formulas', () => {
-    const source = '正文 $Q = \\lfloor N/2 \\rfloor + 1$ 结束。\n\n$$\n\\frac{a}{b}\n$$\n';
+  it('renders inline and block KaTeX formulas including LaTeX delimiters', () => {
+    const source = '正文 $Q = \\lfloor N/2 \\rfloor + 1$ 与 \\(a^2+b^2=c^2\\) 结束。\n\n$$\n\\frac{a}{b}\n$$\n\n\\[\n\\sum_{i=1}^{n} i\n\\]\n';
     const result = renderMarkdown(source, { docPath: 'docs/math.md' });
-    expect(result.html).toContain('class="katex"');
-    expect(result.html).toContain('katex-display');
+    expect(dom(result.html).querySelectorAll('.katex').length).toBe(4);
+    expect(dom(result.html).querySelectorAll('.katex-display').length).toBe(2);
     expect(result.html).not.toContain('$$');
+  });
+
+  it('renders read-only disabled checkboxes for task lists', () => {
+    const result = renderMarkdown('- [x] 已完成\n- [ ] 待办\n', { docPath: 'docs/tasks.md' });
+    const inputs = [...dom(result.html).querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(inputs).toHaveLength(2);
+    expect(inputs.every((input) => input.disabled)).toBe(true);
   });
 
   it('does not treat currency amounts as math', () => {
@@ -137,11 +144,13 @@ describe('renderMarkdown relative path rewriting', () => {
     expect(imgs[4]?.getAttribute('src')).toBe('../../../escape.png');
   });
 
-  it('marks relative markdown links as internal with hash, rewrites other relative files and hardens external links', () => {
+  it('marks reader-supported relative links as internal with hash, keeps unsupported downloads on /api/file and hardens external links', () => {
     const source = [
       '[下一章](./ch2.md#第二节)',
       '',
-      '[下载](../files/a.pdf)',
+      '[参考 PDF](../files/a.pdf)',
+      '',
+      '[压缩包](../files/archive.zip)',
       '',
       '<a href="./ch3.md">raw link</a>',
       '',
@@ -158,20 +167,24 @@ describe('renderMarkdown relative path rewriting', () => {
     expect(links[0]?.getAttribute('data-internal-md')).toBe('docs/rust/ch2.md');
     expect(links[0]?.getAttribute('data-internal-hash')).toBe('第二节');
 
-    expect(links[1]?.getAttribute('href')).toBe('/api/file?path=docs%2Ffiles%2Fa.pdf');
+    expect(links[1]?.getAttribute('href')).toBe('/?file=docs%2Ffiles%2Fa.pdf');
+    expect(links[1]?.getAttribute('data-internal-md')).toBe('docs/files/a.pdf');
 
-    expect(links[2]?.getAttribute('data-internal-md')).toBe('docs/rust/ch3.md');
-    expect(links[2]?.getAttribute('href')).toBe('/?file=docs%2Frust%2Fch3.md');
+    expect(links[2]?.getAttribute('href')).toBe('/api/file?path=docs%2Ffiles%2Farchive.zip');
+    expect(links[2]?.getAttribute('data-internal-md')).toBeNull();
 
-    const external = links[3];
+    expect(links[3]?.getAttribute('data-internal-md')).toBe('docs/rust/ch3.md');
+    expect(links[3]?.getAttribute('href')).toBe('/?file=docs%2Frust%2Fch3.md');
+
+    const external = links[4];
     expect(external?.getAttribute('href')).toBe('https://example.com/a');
     expect(external?.getAttribute('target')).toBe('_blank');
     expect(external?.getAttribute('rel')).toBe('noopener noreferrer');
 
-    expect(links[4]?.getAttribute('href')).toBe('#section');
-    expect(links[4]?.getAttribute('target')).toBeNull();
+    expect(links[5]?.getAttribute('href')).toBe('#section');
+    expect(links[5]?.getAttribute('target')).toBeNull();
 
-    expect(links[5]?.getAttribute('href')).toBe('mailto:a@b.c');
+    expect(links[6]?.getAttribute('href')).toBe('mailto:a@b.c');
   });
 });
 

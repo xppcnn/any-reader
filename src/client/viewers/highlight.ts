@@ -72,7 +72,6 @@ const PATH_LANGUAGES: Record<string, string> = {
   ts: 'typescript',
   tsx: 'typescript',
   py: 'python',
-  rb: 'python',
   go: 'go',
   rs: 'rust',
   sh: 'bash',

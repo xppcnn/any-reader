@@ -20,14 +20,21 @@
         try {
           var stored = window.localStorage.getItem('any-reader:theme');
           if (stored === 'dark' || stored === 'light') theme = stored;
+          else if (stored === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) theme = 'dark';
         } catch (error) {}
         document.documentElement.setAttribute('data-appearance', theme);
         var size = 'md';
         try {
           var storedSize = window.localStorage.getItem('any-reader:font-size');
-          if (storedSize === 'sm' || storedSize === 'md' || storedSize === 'lg') size = storedSize;
+          if (storedSize === 'sm' || storedSize === 'md' || storedSize === 'lg' || storedSize === 'xl') size = storedSize;
         } catch (error) {}
         document.documentElement.setAttribute('data-font-size', size);
+        var width = 'standard';
+        try {
+          var storedWidth = window.localStorage.getItem('any-reader:reading-width');
+          if (storedWidth === 'narrow' || storedWidth === 'standard' || storedWidth === 'wide') width = storedWidth;
+        } catch (error) {}
+        document.documentElement.setAttribute('data-reading-width', width);
       })();
     </script>
   </head>

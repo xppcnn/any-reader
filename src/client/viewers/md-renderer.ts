@@ -2,11 +2,11 @@ import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import anchor from 'markdown-it-anchor';
 import taskLists from 'markdown-it-task-lists';
-import { extensionOf } from '../../shared/mime';
 import { fileApiUrl, isExternalUrl, resolveRelativeKey } from '../../shared/path';
 import { parseFrontmatter, type Frontmatter } from './frontmatter';
 import { escapeHtmlText as escapeHtml, hasLanguage, highlightCode } from './highlight';
 import { applyCjkEmphasisPlugin, applyMathPlugin } from './md-plugins';
+import { viewerKindFor } from './registry';
 
 export interface TocItem {
   id: string;
@@ -49,9 +49,9 @@ md.use(anchor, {
   tabIndex: false,
 });
 
-md.use(taskLists, { enabled: true, label: true, labelAfter: true });
+md.use(taskLists, { enabled: false, label: true, labelAfter: true });
 applyCjkEmphasisPlugin(md);
-applyMathPlugin(md);
+applyMathPlugin(md, { allowLatexDelims: true });
 
 // Fence rendering: mermaid placeholders and highlight.js blocks.
 md.renderer.rules.fence = (tokens, idx, _options, env) => {
@@ -151,8 +151,7 @@ function rewriteAndCollect(rawHtml: string, docPath: string): { html: string; to
     }
     const resolved = resolveRelativeKey(docPath, trimmed, { allowHash: true });
     if (!resolved) continue;
-    const ext = extensionOf(resolved.key);
-    if (ext === 'md' || ext === 'markdown' || ext === 'mdx') {
+    if (viewerKindFor(resolved.key) !== 'unsupported') {
       link.setAttribute('data-internal-md', resolved.key);
       if (resolved.hash !== undefined) link.setAttribute('data-internal-hash', resolved.hash);
       const hashPart = resolved.hash !== undefined ? `#${resolved.hash}` : '';

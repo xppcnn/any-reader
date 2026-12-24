@@ -1,8 +1,10 @@
 import { extensionOf } from '../../shared/mime';
 
-export type ViewerKind = 'markdown' | 'text' | 'pdf' | 'unsupported';
+export type ViewerKind = 'markdown' | 'text' | 'pdf' | 'image' | 'unsupported';
 
 const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown', 'mdx']);
+
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico', 'bmp']);
 
 const TEXT_EXTENSIONS = new Set([
   'txt',
@@ -60,9 +62,14 @@ export function viewerKindFor(path: string): ViewerKind {
   if (MARKDOWN_EXTENSIONS.has(extension)) return 'markdown';
   if (TEXT_EXTENSIONS.has(extension)) return 'text';
   if (extension === 'pdf') return 'pdf';
+  if (IMAGE_EXTENSIONS.has(extension)) return 'image';
   return 'unsupported';
 }
 
 export function isPdfPath(path: string): boolean {
   return extensionOf(path) === 'pdf';
+}
+
+export function isImagePath(path: string): boolean {
+  return IMAGE_EXTENSIONS.has(extensionOf(path));
 }

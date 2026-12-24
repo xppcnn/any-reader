@@ -36,6 +36,7 @@ function showError(block: HTMLElement, source: string, error: unknown): void {
 }
 
 async function renderAll(container: HTMLElement, theme: 'light' | 'dark'): Promise<void> {
+  if (!container.isConnected) return;
   const blocks = Array.from(container.querySelectorAll<HTMLElement>('[data-mermaid-source]'));
   if (blocks.length === 0) return;
 
@@ -43,11 +44,13 @@ async function renderAll(container: HTMLElement, theme: 'light' | 'dark'): Promi
   try {
     mermaid = await loadMermaid();
   } catch (error) {
+    if (!container.isConnected) return;
     for (const block of blocks) {
       showError(block, decodeSource(block.getAttribute('data-mermaid-source') ?? ''), error);
     }
     return;
   }
+  if (!container.isConnected) return;
 
   mermaid.initialize({
     startOnLoad: false,
@@ -57,14 +60,17 @@ async function renderAll(container: HTMLElement, theme: 'light' | 'dark'): Promi
   });
 
   for (const block of blocks) {
+    if (!container.isConnected || !block.isConnected) return;
     const source = decodeSource(block.getAttribute('data-mermaid-source') ?? '');
     const id = `any-reader-mermaid-${++renderCounter}`;
     try {
       const { svg } = await mermaid.render(id, source);
+      if (!container.isConnected || !block.isConnected) return;
       block.innerHTML = svg;
       block.classList.remove('mermaid-error');
     } catch (error) {
       document.getElementById(`d${id}`)?.remove();
+      if (!block.isConnected) return;
       block.classList.add('mermaid-error');
       showError(block, source, error);
     }

@@ -1,31 +1,51 @@
-import { LogOut } from 'lucide-react';
+import { LogOut, X } from 'lucide-react';
 import { useEffect } from 'react';
 import type { FontSize } from './TopBar';
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type ReadingWidth = 'narrow' | 'standard' | 'wide';
+
 export interface SettingsPanelProps {
   open: boolean;
-  theme: 'light' | 'dark';
+  theme: ThemePreference;
   fontSize: FontSize;
+  readingWidth?: ReadingWidth;
   username: string;
-  onChangeTheme: (theme: 'light' | 'dark') => void;
+  onChangeTheme: (theme: ThemePreference) => void;
   onChangeFontSize: (size: FontSize) => void;
+  onChangeReadingWidth?: (width: ReadingWidth) => void;
   onLogout: () => void;
   onClose: () => void;
 }
+
+const THEMES: Array<{ value: ThemePreference; label: string }> = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '暖纸' },
+  { value: 'dark', label: '墨夜' },
+];
 
 const FONT_SIZES: Array<{ value: FontSize; label: string }> = [
   { value: 'sm', label: '小' },
   { value: 'md', label: '中' },
   { value: 'lg', label: '大' },
+  { value: 'xl', label: '特大' },
+];
+
+const READING_WIDTHS: Array<{ value: ReadingWidth; label: string }> = [
+  { value: 'narrow', label: '紧凑' },
+  { value: 'standard', label: '标准' },
+  { value: 'wide', label: '宽屏' },
 ];
 
 export function SettingsPanel({
   open,
   theme,
   fontSize,
+  readingWidth = 'standard',
   username,
   onChangeTheme,
   onChangeFontSize,
+  onChangeReadingWidth,
   onLogout,
   onClose,
 }: SettingsPanelProps) {
@@ -47,16 +67,25 @@ export function SettingsPanel({
       <div className="settings-backdrop" onClick={onClose} />
       <div className="settings-pop" role="dialog" aria-modal="true" aria-label="全局设置">
         <div className="settings-grabber" aria-hidden="true" />
-        <h2 className="settings-title">设置</h2>
+        <div className="settings-head">
+          <h2 className="settings-title">设置</h2>
+          <button className="icon-btn" type="button" aria-label="关闭设置" title="关闭" onClick={onClose}>
+            <X size={17} aria-hidden="true" />
+          </button>
+        </div>
 
         <p className="settings-label">外观</p>
         <div className="seg settings-seg" role="group" aria-label="外观主题">
-          <button type="button" aria-pressed={theme === 'light'} onClick={() => onChangeTheme('light')}>
-            暖纸
-          </button>
-          <button type="button" aria-pressed={theme === 'dark'} onClick={() => onChangeTheme('dark')}>
-            墨夜
-          </button>
+          {THEMES.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              aria-pressed={theme === item.value}
+              onClick={() => onChangeTheme(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         <p className="settings-label">正文字号（阅读页）</p>
@@ -72,6 +101,24 @@ export function SettingsPanel({
             </button>
           ))}
         </div>
+
+        {onChangeReadingWidth ? (
+          <>
+            <p className="settings-label">阅读栏宽（桌面阅读页）</p>
+            <div className="seg settings-seg" role="group" aria-label="阅读栏宽">
+              {READING_WIDTHS.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={readingWidth === item.value}
+                  onClick={() => onChangeReadingWidth(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : null}
 
         <div className="settings-divider" />
         <div className="settings-account">

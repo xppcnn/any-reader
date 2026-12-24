@@ -25,11 +25,15 @@ import { ImageActions, type ImageAskInput, type ImageCollectInput } from './comp
 import { SelectionActionBar } from './components/SelectionActionBar';
 import { buildImageAskTarget, contextForFreeAsk, contextFromPdfPage, contextFromTextSelection, type AskTarget } from './ai/context';
 import { Bookshelf } from './components/Bookshelf';
+import { ChapterNav } from './components/ChapterNav';
+import { ReadingProgressChrome } from './components/ReadingProgressChrome';
 import { extractSharedUrls } from '../shared/clips';
+import { findSiblingDocs, parentPrefixOf, type SiblingDoc, type SiblingNav } from './navigation';
 import { LoginView } from './components/LoginView';
 import { MobileRadialMenu, type RadialMenuItem } from './components/MobileRadialMenu';
 import { SidebarTree } from './components/SidebarTree';
 import { TopBar, type FontSize } from './components/TopBar';
+import type { ReadingWidth, ThemePreference } from './components/SettingsPanel';
 import { TocPanel } from './components/TocPanel';
 import { buildReaderUrl, parseReaderLocation } from './url';
 import type { MdTranslationHandle } from './viewers/MdViewer';
@@ -46,10 +50,12 @@ import { selectResumeDoc } from './progress';
 import { useReadingProgress } from './useReadingProgress';
 import { viewerKindFor } from './viewers/registry';
 import type { PdfController } from './viewers/PdfViewer';
+import type { PdfOutlineItem } from './pdf/outline';
 
 const PdfViewer = lazy(() => import('./viewers/PdfViewer'));
 const MdViewer = lazy(() => import('./viewers/MdViewer').then((m) => ({ default: m.MdViewer })));
 const PlainTextViewer = lazy(() => import('./viewers/PlainTextViewer').then((m) => ({ default: m.PlainTextViewer })));
+const ImageViewer = lazy(() => import('./viewers/ImageViewer').then((m) => ({ default: m.ImageViewer })));
 const AskPanel = lazy(() => import('./components/AskPanel').then((m) => ({ default: m.AskPanel })));
 const ClipPanel = lazy(() => import('./components/ClipPanel').then((m) => ({ default: m.ClipPanel })));
 const AnnotationsPanel = lazy(() => import('./components/AnnotationsPanel').then((m) => ({ default: m.AnnotationsPanel })));
@@ -61,6 +67,7 @@ const TranslationBar = lazy(() => import('./components/TranslationBar').then((m)
 
 const THEME_KEY = 'any-reader:theme';
 const FONT_KEY = 'any-reader:font-size';
+const WIDTH_KEY = 'any-reader:reading-width';
 
 type AuthState = 'loading' | 'authenticated' | 'unauthenticated' | 'offline';
 type Theme = 'light' | 'dark';
@@ -75,25 +82,52 @@ type DocState =
   | { status: 'error'; message: string }
   | { status: 'ready'; content: string | null };
 
-function readInitialTheme(): Theme {
+function systemPrefersDark(): boolean {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function readInitialThemePref(): ThemePreference {
+  try {
+    const stored = window.localStorage.getItem(THEME_KEY);
+    if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+  } catch {
+    // ignore unavailable storage
+  }
   return document.documentElement.getAttribute('data-appearance') === 'dark' ? 'dark' : 'light';
 }
 
 function readInitialFontSize(): FontSize {
   try {
     const stored = window.localStorage.getItem(FONT_KEY);
-    if (stored === 'sm' || stored === 'md' || stored === 'lg') return stored;
+    if (stored === 'sm' || stored === 'md' || stored === 'lg' || stored === 'xl') return stored;
   } catch {
     // ignore unavailable storage
   }
   return 'md';
 }
 
+function readInitialReadingWidth(): ReadingWidth {
+  try {
+    const stored = window.localStorage.getItem(WIDTH_KEY);
+    if (stored === 'narrow' || stored === 'standard' || stored === 'wide') return stored;
+  } catch {
+    // ignore unavailable storage
+  }
+  return 'standard';
+}
+
 export default function App() {
   const initial = useMemo(() => parseReaderLocation(window.location.search, window.location.hash), []);
   const [auth, setAuth] = useState<AuthState>('loading');
-  const [theme, setTheme] = useState<Theme>(readInitialTheme);
+  const [themePref, setThemePref] = useState<ThemePreference>(readInitialThemePref);
+  const [systemDark, setSystemDark] = useState<boolean>(systemPrefersDark);
+  const theme: Theme = themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref;
   const [fontSize, setFontSize] = useState<FontSize>(readInitialFontSize);
+  const [readingWidth, setReadingWidth] = useState<ReadingWidth>(readInitialReadingWidth);
   const [username, setUsername] = useState('owner');
   const [docPath, setDocPath] = useState<string | null>(initial.file);
   const [docHash, setDocHash] = useState<string | null>(initial.hash);
@@ -120,6 +154,7 @@ export default function App() {
   const pendingJumpRef = useRef<Annotation | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<{ total: number; current: number }>({ total: 0, current: 1 });
+  const [pdfOutline, setPdfOutline] = useState<PdfOutlineItem[]>([]);
   const [viewerReady, setViewerReady] = useState(false);
   const [mdToc, setMdToc] = useState<TocItem[]>([]);
   const pdfControllerRef = useRef<PdfController | null>(null);
@@ -127,11 +162,14 @@ export default function App() {
   const [trMode, setTrMode] = useState<TranslationMode>('original');
   const [trStats, setTrStats] = useState<TranslationStats>(EMPTY_TRANSLATION_STATS);
   const trHandleRef = useRef<MdTranslationHandle | null>(null);
+  const [siblings, setSiblings] = useState<SiblingNav>({ prev: null, next: null });
+  const siblingTreeCacheRef = useRef<Map<string, SiblingDoc[]>>(new Map());
 
   useEffect(() => {
     setViewerReady(false);
     setMdToc([]);
     setPdfInfo({ total: 0, current: 1 });
+    setPdfOutline([]);
     pdfControllerRef.current = null;
     setTrBarOpen(false);
     setTrMode('original');
@@ -140,13 +178,22 @@ export default function App() {
   }, [docPath, reloadToken]);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    setSystemDark(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.setAttribute('data-appearance', theme);
     try {
-      window.localStorage.setItem(THEME_KEY, theme);
+      window.localStorage.setItem(THEME_KEY, themePref);
     } catch {
       // ignore unavailable storage
     }
-  }, [theme]);
+  }, [theme, themePref]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-font-size', fontSize);
@@ -156,6 +203,24 @@ export default function App() {
       // ignore unavailable storage
     }
   }, [fontSize]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-reading-width', readingWidth);
+    try {
+      window.localStorage.setItem(WIDTH_KEY, readingWidth);
+    } catch {
+      // ignore unavailable storage
+    }
+  }, [readingWidth]);
+
+  useEffect(() => {
+    if (!drawer) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawer(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawer]);
 
   useEffect(() => {
     if (initialClipUrls.length === 0) return;
@@ -255,7 +320,7 @@ export default function App() {
       return;
     }
     const kind = viewerKindFor(docPath);
-    if (kind === 'unsupported' || kind === 'pdf') {
+    if (kind === 'unsupported' || kind === 'pdf' || kind === 'image') {
       setDocState({ status: 'ready', content: null });
       return;
     }
@@ -411,7 +476,7 @@ export default function App() {
 
   const handleCreateSelection = useCallback(
     async (payload: SelectionPayload, color?: AnnotationColor) => {
-      if (!docPath || !docKind || docKind === 'unsupported') return;
+      if (!docPath || !docKind || docKind === 'unsupported' || docKind === 'image') return;
       const created = await createAnnotationApi({ docPath, docKind, ...payload, ...(color ? { color } : {}) });
       setAnnotations((prev) => [created, ...prev]);
     },
@@ -420,7 +485,7 @@ export default function App() {
 
   const handleCollectImage = useCallback(
     async (input: ImageCollectInput) => {
-      if (!docPath || !docKind || docKind === 'unsupported') return;
+      if (!docPath || !docKind || docKind === 'unsupported' || docKind === 'image') return;
       const created = await createAnnotationApi({
         docPath,
         docKind,
@@ -624,7 +689,7 @@ export default function App() {
 
   const handleAskSelection = useCallback(
     (payload: SelectionPayload) => {
-      if (!docPath || !docKind || docKind === 'unsupported') return;
+      if (!docPath || !docKind || docKind === 'unsupported' || docKind === 'image') return;
       openAsk(contextFromTextSelection(payload, docPath, docKind));
     },
     [docKind, docPath, openAsk],
@@ -656,6 +721,58 @@ export default function App() {
     if (askTarget) closeAsk();
     else handleOpenFreeAsk();
   }, [askTarget, closeAsk, handleOpenFreeAsk]);
+
+  useEffect(() => {
+    if (auth !== 'authenticated' || !docPath) {
+      setSiblings({ prev: null, next: null });
+      return;
+    }
+    const prefix = parentPrefixOf(docPath);
+    if (!prefix) {
+      setSiblings({ prev: null, next: null });
+      return;
+    }
+    const cached = siblingTreeCacheRef.current.get(prefix);
+    if (cached) {
+      setSiblings(findSiblingDocs(docPath, cached));
+      return;
+    }
+    let cancelled = false;
+    fetchTree(prefix)
+      .then((tree) => {
+        if (cancelled) return;
+        const files = tree.files.map((file) => ({ name: file.name, path: file.path }));
+        siblingTreeCacheRef.current.set(prefix, files);
+        setSiblings(findSiblingDocs(docPath, files));
+      })
+      .catch(() => {
+        if (!cancelled) setSiblings({ prev: null, next: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, docPath]);
+
+  useEffect(() => {
+    if (auth !== 'authenticated' || !docPath) return;
+    if (!siblings.prev && !siblings.next) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (event.key === 'ArrowLeft' && siblings.prev) {
+        event.preventDefault();
+        openDoc(siblings.prev.path);
+      } else if (event.key === 'ArrowRight' && siblings.next) {
+        event.preventDefault();
+        openDoc(siblings.next.path);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [auth, docPath, openDoc, siblings]);
 
   useEffect(() => {
     if (auth !== 'authenticated' || !docPath || !aiEnabled) return;
@@ -691,7 +808,7 @@ export default function App() {
 
   const handleSaveQaToExcerpt = useCallback(
     async (turns: AnnotationQAEntry[], target: AskTarget) => {
-      if (!docPath || !docKind || docKind === 'unsupported') return;
+      if (!docPath || !docKind || docKind === 'unsupported' || docKind === 'image') return;
       if (target.targetType === 'free' || target.targetType === 'document') return;
       const annotationTargetType = target.targetType;
       const existing = annotations.find((item) =>
@@ -749,7 +866,11 @@ export default function App() {
 
   if (auth === 'unauthenticated') {
     return (
-      <LoginView theme={theme} onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))} onLogin={handleLogin} />
+      <LoginView
+        theme={theme}
+        onToggleTheme={() => setThemePref(theme === 'light' ? 'dark' : 'light')}
+        onLogin={handleLogin}
+      />
     );
   }
 
@@ -757,11 +878,13 @@ export default function App() {
     <Suspense fallback={null}>
       <SettingsPanel
         open={settingsOpen}
-        theme={theme}
+        theme={themePref}
         fontSize={fontSize}
+        readingWidth={readingWidth}
         username={username}
-        onChangeTheme={setTheme}
+        onChangeTheme={setThemePref}
         onChangeFontSize={setFontSize}
+        onChangeReadingWidth={setReadingWidth}
         onLogout={() => void handleLogout()}
         onClose={() => setSettingsOpen(false)}
       />
@@ -867,6 +990,7 @@ export default function App() {
           onAskPage={handleAskPdfPage}
           onReady={handleViewerReady}
           onInfo={setPdfInfo}
+          onOutline={setPdfOutline}
           onController={handlePdfController}
         />
       </Suspense>
@@ -882,6 +1006,12 @@ export default function App() {
           onAnnotationClick={handleAnnotationClick}
           onUnresolved={handleUnresolved}
         />
+      </Suspense>
+    );
+  } else if (kind === 'image') {
+    contentNode = (
+      <Suspense fallback={<div className="doc-state">正在加载图片…</div>}>
+        <ImageViewer docPath={docPath} aiEnabled={aiEnabled} onAskImage={handleAskImage} onReady={handleViewerReady} />
       </Suspense>
     );
   } else if (kind === 'unsupported') {
@@ -983,6 +1113,7 @@ export default function App() {
             docPath={docPath}
             fontSize={fontSize}
             tocOpen={tocOpen}
+            showTocButton={kind === 'markdown' || kind === 'pdf'}
             onToggleSidebar={() => setSidebarOpen((value) => !value)}
             onChangeFontSize={setFontSize}
             onToggleToc={toggleTocPanel}
@@ -998,6 +1129,7 @@ export default function App() {
             translateOpen={trBarOpen}
             onToggleTranslate={kind === 'markdown' && aiEnabled ? handleToggleTranslate : undefined}
           />
+          <ReadingProgressChrome docKey={docPath} active={docState.status === 'ready' && kind !== 'unsupported' && kind !== 'image'} />
           {kind === 'markdown' && aiEnabled && trBarOpen && docState.status === 'ready' ? (
             <Suspense fallback={null}>
               <TranslationBar
@@ -1033,8 +1165,13 @@ export default function App() {
               </button>
             </div>
           ) : null}
-          <div className="article-scroll">{contentNode}</div>
-          {docKind && docKind !== 'unsupported' && docState.status === 'ready' ? (
+          <div className="article-scroll">
+            {contentNode}
+            {docState.status === 'ready' ? (
+              <ChapterNav prev={siblings.prev} next={siblings.next} onSelect={(path) => openDoc(path)} />
+            ) : null}
+          </div>
+          {docKind && docKind !== 'unsupported' && docKind !== 'image' && docState.status === 'ready' ? (
             <SelectionActionBar
               docKind={docKind}
               onCreate={handleCreateSelection}
@@ -1086,6 +1223,7 @@ export default function App() {
             <PdfNavPanel
               total={pdfInfo.total}
               current={pdfInfo.current}
+              outline={pdfOutline}
               onSelect={(page) => pdfControllerRef.current?.gotoPage(page)}
               onClose={() => setTocOpen(false)}
             />
@@ -1191,6 +1329,7 @@ export default function App() {
                     <PdfNavPanel
                       total={pdfInfo.total}
                       current={pdfInfo.current}
+                      outline={pdfOutline}
                       showHeader={false}
                       onSelect={(page) => {
                         pdfControllerRef.current?.gotoPage(page);

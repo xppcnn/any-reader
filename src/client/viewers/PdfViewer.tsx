@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp, Download, Image as ImageIcon, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Image as ImageIcon, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent, RefObject } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
@@ -7,6 +7,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { Annotation } from '../../shared/types';
 import { applyAnnotationHighlights } from '../annotations/highlight';
 import { clampZoom, computeFitScale, pageDisplaySize, topVisiblePage, type PageDimensions } from '../pdf/layout';
+import { resolvePdfOutline, type PdfOutlineItem } from '../pdf/outline';
 import {
   applySearchHighlights,
   cycleMatchIndex,
@@ -40,6 +41,7 @@ export interface PdfViewerProps {
   onAskPage?: (input: PdfAskPageInput) => void;
   onReady?: () => void;
   onInfo?: (info: PdfInfo) => void;
+  onOutline?: (outline: PdfOutlineItem[]) => void;
   onController?: (controller: PdfController | null) => void;
 }
 
@@ -93,20 +95,29 @@ function PdfPageContent({ pdf, pageNumber, scale, highlights, annotations, onDim
         const canvas = canvasRef.current;
         if (canvas) {
           const outputScale = Math.min(window.devicePixelRatio || 1, 2);
-          canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
-          canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
-          canvas.style.width = `${Math.floor(viewport.width)}px`;
-          canvas.style.height = `${Math.floor(viewport.height)}px`;
-          const context = canvas.getContext('2d');
-          if (context) {
+          const targetWidth = Math.max(1, Math.floor(viewport.width * outputScale));
+          const targetHeight = Math.max(1, Math.floor(viewport.height * outputScale));
+          const offscreen = document.createElement('canvas');
+          offscreen.width = targetWidth;
+          offscreen.height = targetHeight;
+          const offContext = offscreen.getContext('2d');
+          if (offContext) {
             const task = page.render({
-              canvas,
-              canvasContext: context,
+              canvas: offscreen,
+              canvasContext: offContext,
               viewport,
               transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
             });
             renderTask = task as unknown as { cancel: () => void; promise: Promise<void> };
             await task.promise;
+            if (!cancelled) {
+              canvas.width = targetWidth;
+              canvas.height = targetHeight;
+              canvas.style.width = `${Math.floor(viewport.width)}px`;
+              canvas.style.height = `${Math.floor(viewport.height)}px`;
+              const visibleCtx = canvas.getContext('2d');
+              if (visibleCtx) visibleCtx.drawImage(offscreen, 0, 0);
+            }
           }
         }
         if (cancelled) return;
@@ -167,11 +178,13 @@ export function PdfViewer({
   onAskPage,
   onReady,
   onInfo,
+  onOutline,
   onController,
 }: PdfViewerProps) {
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef: RefObject<HTMLInputElement | null> = useRef<HTMLInputElement | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  const [loadPercent, setLoadPercent] = useState<number | null>(null);
   const [baseDims, setBaseDims] = useState<PageDimensions | null>(null);
   const [dims, setDims] = useState<Record<number, PageDimensions>>({});
   const [error, setError] = useState<string | null>(null);
@@ -188,18 +201,38 @@ export function PdfViewer({
   const [matches, setMatches] = useState<PdfTextMatch[]>([]);
   const [matchIndex, setMatchIndex] = useState(-1);
   const [searching, setSearching] = useState(false);
+  const [searchProgressPage, setSearchProgressPage] = useState(0);
   const searchTokenRef = useRef(0);
   const textCacheRef = useRef<Map<number, string>>(new Map());
+  const zoomAnchorRef = useRef<{ page: number; fraction: number } | null>(null);
 
   const onReadyRef = useRef(onReady);
   const onInfoRef = useRef(onInfo);
+  const onOutlineRef = useRef(onOutline);
   onReadyRef.current = onReady;
   onInfoRef.current = onInfo;
+  onOutlineRef.current = onOutline;
+
+  const updateZoom = useCallback((compute: (current: number) => number) => {
+    const scroller = findScroller();
+    if (scroller) {
+      const pageEl = scroller.querySelector<HTMLElement>(`[data-pdf-page="${currentPage}"]`);
+      if (pageEl) {
+        const scrollerTop = scroller.getBoundingClientRect().top;
+        const rect = pageEl.getBoundingClientRect();
+        const line = Math.min(80, (scroller.clientHeight || 800) * 0.1);
+        const fraction = Math.min(1, Math.max(0, (line - (rect.top - scrollerTop)) / Math.max(1, rect.height)));
+        zoomAnchorRef.current = { page: currentPage, fraction };
+      }
+    }
+    setZoom((prev) => clampZoom(compute(prev)));
+  }, [currentPage]);
 
   useEffect(() => {
     let cancelled = false;
     let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
     setDoc(null);
+    setLoadPercent(null);
     setBaseDims(null);
     setDims({});
     setError(null);
@@ -213,6 +246,8 @@ export function PdfViewer({
     setMatches([]);
     setMatchIndex(-1);
     setSearching(false);
+    setSearchProgressPage(0);
+    onOutlineRef.current?.([]);
     searchTokenRef.current += 1;
     textCacheRef.current.clear();
     const scroller = findScroller();
@@ -231,6 +266,10 @@ export function PdfViewer({
       wasmUrl: '/pdf/wasm/',
       iccUrl: '/pdf/iccs/',
     });
+    loadingTask.onProgress = ({ loaded, total }: { loaded: number; total: number }) => {
+      if (cancelled || !total || total <= 0) return;
+      setLoadPercent(Math.min(100, Math.round((loaded / total) * 100)));
+    };
     loadingTask.promise
       .then(async (pdf) => {
         if (cancelled) return;
@@ -239,6 +278,9 @@ export function PdfViewer({
         const viewport = firstPage.getViewport({ scale: 1 });
         setBaseDims({ width: viewport.width, height: viewport.height });
         setDoc(pdf);
+        void resolvePdfOutline(pdf as unknown as Parameters<typeof resolvePdfOutline>[0]).then((items) => {
+          if (!cancelled) onOutlineRef.current?.(items);
+        });
       })
       .catch((loadError: unknown) => {
         if (cancelled) return;
@@ -259,15 +301,29 @@ export function PdfViewer({
   useEffect(() => {
     const element = viewerRef.current;
     if (!element) return;
-    const update = () => setContainerWidth(element.clientWidth);
-    update();
+    let timer: number | null = null;
+    const apply = () => setContainerWidth(element.clientWidth);
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        apply();
+      }, 140);
+    };
+    apply();
     if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', update);
-      return () => window.removeEventListener('resize', update);
+      window.addEventListener('resize', schedule);
+      return () => {
+        if (timer !== null) window.clearTimeout(timer);
+        window.removeEventListener('resize', schedule);
+      };
     }
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(schedule);
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      observer.disconnect();
+    };
   }, [doc]);
 
   useEffect(() => {
@@ -287,6 +343,53 @@ export function PdfViewer({
 
   const fitScale = baseDims ? computeFitScale(containerWidth, baseDims.width) : 1;
   const scale = fitScale * zoom;
+
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    if (!anchor) return;
+    zoomAnchorRef.current = null;
+    const scroller = findScroller();
+    if (!scroller) return;
+    const pageEl = scroller.querySelector<HTMLElement>(`[data-pdf-page="${anchor.page}"]`);
+    if (!pageEl) return;
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    const rect = pageEl.getBoundingClientRect();
+    const blockTop = scroller.scrollTop + (rect.top - scrollerTop);
+    const line = Math.min(80, (scroller.clientHeight || 800) * 0.1);
+    scroller.scrollTop = Math.max(0, blockTop - line + anchor.fraction * Math.max(1, rect.height));
+  }, [scale]);
+
+  useEffect(() => {
+    if (!doc) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setSearchOpen(true);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 0);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        updateZoom((v) => v * 1.15);
+      } else if (event.key === '-') {
+        event.preventDefault();
+        updateZoom((v) => v / 1.15);
+      } else if (event.key === '0') {
+        event.preventDefault();
+        updateZoom(() => 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [doc, updateZoom]);
 
   // Track which pages are near the viewport and render only those.
   useEffect(() => {
@@ -462,10 +565,12 @@ export function PdfViewer({
         return;
       }
       setSearching(true);
+      setSearchProgressPage(0);
       const found: PdfTextMatch[] = [];
       try {
         for (let page = 1; page <= doc.numPages; page += 1) {
           if (searchTokenRef.current !== token) return;
+          setSearchProgressPage(page);
           const text = await loadPageText(page);
           found.push(...findMatchesInPage(page, text, nextQuery));
         }
@@ -556,7 +661,9 @@ export function PdfViewer({
   }, [matches, matchIndex]);
 
   const searchStatus = searching
-    ? '搜索中…'
+    ? doc && searchProgressPage > 0
+      ? `搜索中 ${searchProgressPage} / ${doc.numPages} 页`
+      : '搜索中…'
     : !query
       ? ''
       : matches.length === 0
@@ -579,10 +686,18 @@ export function PdfViewer({
   if (!doc || !baseDims) {
     return (
       <div className="pdf-viewer" ref={viewerRef}>
-        <div className="doc-state">正在加载 PDF…</div>
+        <div className="doc-state">{loadPercent !== null ? `正在加载 PDF… ${loadPercent}%` : '正在加载 PDF…'}</div>
       </div>
     );
   }
+
+  const stepPage = (delta: number) => {
+    const next = Math.min(doc.numPages, Math.max(1, currentPage + delta));
+    if (next === currentPage) return;
+    const scroller = findScroller();
+    if (scroller) scrollToPageNumber(scroller, next);
+    setCurrentPage(next);
+  };
 
   const commitPageInput = () => {
     const next = Number(pageInput);
@@ -603,8 +718,8 @@ export function PdfViewer({
             className="icon-btn"
             type="button"
             aria-label="缩小"
-            title="缩小"
-            onClick={() => setZoom((value) => clampZoom(value / 1.15))}
+            title="缩小（-）"
+            onClick={() => updateZoom((value) => value / 1.15)}
           >
             <Minus size={16} aria-hidden="true" />
           </button>
@@ -615,17 +730,27 @@ export function PdfViewer({
             className="icon-btn"
             type="button"
             aria-label="放大"
-            title="放大"
-            onClick={() => setZoom((value) => clampZoom(value * 1.15))}
+            title="放大（+）"
+            onClick={() => updateZoom((value) => value * 1.15)}
           >
             <Plus size={16} aria-hidden="true" />
           </button>
-          <button className="btn-ghost pdf-fit-btn" type="button" aria-label="适宽" title="适宽" onClick={() => setZoom(1)}>
+          <button className="btn-ghost pdf-fit-btn" type="button" aria-label="适宽" title="适宽（0）" onClick={() => updateZoom(() => 1)}>
             <RotateCcw size={14} aria-hidden="true" />
             <span className="pdf-btn-label">适宽</span>
           </button>
         </div>
         <div className="pdf-toolbar-group">
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="上一页"
+            title="上一页"
+            disabled={currentPage <= 1}
+            onClick={() => stepPage(-1)}
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+          </button>
           <input
             className="pdf-page-input"
             type="number"
@@ -640,6 +765,16 @@ export function PdfViewer({
             }}
           />
           <span className="pdf-page-total">/ {doc.numPages}</span>
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="下一页"
+            title="下一页"
+            disabled={currentPage >= doc.numPages}
+            onClick={() => stepPage(1)}
+          >
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
           {aiEnabled && onAskPage ? (
             <button
               className="btn-ghost pdf-ask-btn"

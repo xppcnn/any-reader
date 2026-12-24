@@ -1,5 +1,5 @@
 import { PanelRight } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { geometryTarget } from '../progress';
 import type { TocItem } from '../viewers/md-renderer';
 
@@ -12,6 +12,7 @@ export interface TocPanelProps {
 
 export function TocPanel({ toc, onClose, onSelect, showHeader = true }: TocPanelProps) {
   const [activeId, setActiveId] = useState<string | null>(toc[0]?.id ?? null);
+  const navRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setActiveId(toc[0]?.id ?? null);
@@ -20,7 +21,9 @@ export function TocPanel({ toc, onClose, onSelect, showHeader = true }: TocPanel
   useEffect(() => {
     const scroller = document.querySelector<HTMLElement>('.article-scroll');
     if (!scroller) return;
+    let frame: number | null = null;
     const update = () => {
+      frame = null;
       const headings = Array.from(scroller.querySelectorAll<HTMLElement>('.md-content h1, .md-content h2, .md-content h3'));
       if (headings.length === 0) {
         setActiveId(null);
@@ -35,16 +38,29 @@ export function TocPanel({ toc, onClose, onSelect, showHeader = true }: TocPanel
       }
       setActiveId(current);
     };
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(update);
+    };
     update();
-    scroller.addEventListener('scroll', update, { passive: true });
-    window.addEventListener('resize', update);
+    scroller.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
     const timer = window.setTimeout(update, 400);
     return () => {
-      scroller.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      scroller.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
       window.clearTimeout(timer);
     };
   }, [toc]);
+
+  useEffect(() => {
+    if (!activeId) return;
+    const active = navRef.current?.querySelector<HTMLElement>('a.active');
+    if (active && typeof active.scrollIntoView === 'function') {
+      active.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeId]);
 
   const handleSelect = (id: string) => {
     const element = document.getElementById(id);
@@ -64,13 +80,13 @@ export function TocPanel({ toc, onClose, onSelect, showHeader = true }: TocPanel
           ) : null}
         </div>
       ) : null}
-      <nav className="toc-body" aria-label="文章大纲">
+      <nav ref={navRef} className="toc-body" aria-label="文章大纲">
         {toc.length === 0 ? (
           <p className="toc-empty">本文没有标题</p>
         ) : (
           <ul className="toc-list">
             {toc.map((item) => (
-              <li key={item.id} className={item.level === 3 ? 'sub' : undefined}>
+              <li key={item.id} className={`level-${item.level}${item.level === 3 ? ' sub' : ''}`}>
                 <a
                   href={`#${item.id}`}
                   className={item.id === activeId ? 'active' : undefined}

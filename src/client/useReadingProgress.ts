@@ -3,7 +3,7 @@ import type { ProgressEntry, ProgressKind } from '../shared/types';
 import { ApiRequestError, deleteProgress, fetchProgress, saveProgress } from './api';
 import { getDeviceLabel, isProgressStarted, measureScroller, restoreScroller } from './progress';
 
-export type TrackableKind = ProgressKind | 'unsupported';
+export type TrackableKind = ProgressKind | 'image' | 'unsupported';
 
 export interface UseReadingProgressOptions {
   docPath: string | null;
@@ -44,7 +44,7 @@ export function useReadingProgress({
   }, [restoredNotice]);
 
   useEffect(() => {
-    if (!docPath || !ready || !kind || kind === 'unsupported') {
+    if (!docPath || !ready || !kind || kind === 'unsupported' || kind === 'image') {
       lastSavedRef.current = null;
       setRestoredNotice(false);
       return;

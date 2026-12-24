@@ -28,9 +28,12 @@ describe('viewerKindFor', () => {
     }
   });
 
-  it('routes pdf to its viewer and keeps binary types unsupported', () => {
+  it('routes pdf and images to their viewers and keeps other binary types unsupported', () => {
     expect(viewerKindFor('paper.pdf')).toBe('pdf');
-    for (const path of ['img/a.png', 'book.epub', 'archive.zip', 'README']) {
+    for (const path of ['img/a.png', 'photo.JPG', 'diagram.svg', 'pic.webp']) {
+      expect(viewerKindFor(path), path).toBe('image');
+    }
+    for (const path of ['book.epub', 'archive.zip', 'README']) {
       expect(viewerKindFor(path), path).toBe('unsupported');
     }
     expect(isPdfPath('paper.pdf')).toBe(true);
@@ -46,6 +49,7 @@ describe('languageForPath and highlightCode', () => {
     expect(languageForPath('a.jsx')).toBe('javascript');
     expect(languageForPath('deploy.sh')).toBe('bash');
     expect(languageForPath('config.yml')).toBe('yaml');
+    expect(languageForPath('script.rb')).toBeUndefined();
     expect(languageForPath('a.unknown')).toBeUndefined();
     expect(languageForPath('Makefile')).toBeUndefined();
   });

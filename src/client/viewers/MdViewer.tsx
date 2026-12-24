@@ -41,18 +41,42 @@ export interface MdViewerProps {
   onUnauthorized?: () => void;
 }
 
+const copyTimers = new WeakMap<HTMLButtonElement, number>();
+
 async function copyCode(button: HTMLButtonElement): Promise<void> {
   const code = button.closest('.codeblock')?.querySelector('pre code')?.textContent ?? '';
+  let copied = false;
   try {
-    await navigator.clipboard.writeText(code);
-    const original = button.textContent;
-    button.textContent = '已复制';
-    window.setTimeout(() => {
-      button.textContent = original;
-    }, 1500);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(code);
+      copied = true;
+    }
   } catch {
-    // Clipboard may be unavailable on insecure origins; keep the button silent.
+    // Fall back to execCommand on insecure HTTP LAN origins.
   }
+  if (!copied) {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = code;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      copied = document.execCommand('copy');
+      textarea.remove();
+    } catch {
+      copied = false;
+    }
+  }
+  const prevTimer = copyTimers.get(button);
+  if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+  button.textContent = copied ? '已复制' : '复制失败';
+  const nextTimer = window.setTimeout(() => {
+    button.textContent = '复制';
+    copyTimers.delete(button);
+  }, 1500);
+  copyTimers.set(button, nextTimer);
 }
 
 export function MdViewer({
@@ -207,29 +231,29 @@ export function MdViewer({
 
   const frontmatter = rendered.frontmatter;
   const tags = frontmatter?.tags ?? [];
-  const showMeta = Boolean(frontmatter && (frontmatter.title || frontmatter.date || tags.length > 0 || frontmatter.description));
+  const hasH1 = rendered.toc.some((item) => item.level === 1);
+  const showFrontmatterTitle = Boolean(frontmatter?.title && !hasH1);
 
   return (
     <article className="doc md-viewer">
-      {showMeta ? (
-        <div className="doc-meta">
-          {frontmatter?.date ? (
-            <span className="meta-item">
-              <Calendar size={13} aria-hidden="true" />
-              {frontmatter.date}
-            </span>
-          ) : null}
+      {showFrontmatterTitle ? <h1 className="doc-fm-title">{frontmatter?.title}</h1> : null}
+      <div className="doc-meta">
+        {frontmatter?.date ? (
           <span className="meta-item">
-            <Clock size={13} aria-hidden="true" />约 {minutes} 分钟
+            <Calendar size={13} aria-hidden="true" />
+            {frontmatter.date}
           </span>
-          {tags.map((tag) => (
-            <span className="tag" key={tag}>
-              {tag}
-            </span>
-          ))}
-          {frontmatter?.description ? <span className="meta-description">{frontmatter.description}</span> : null}
-        </div>
-      ) : null}
+        ) : null}
+        <span className="meta-item">
+          <Clock size={13} aria-hidden="true" />约 {minutes} 分钟
+        </span>
+        {tags.map((tag) => (
+          <span className="tag" key={tag}>
+            {tag}
+          </span>
+        ))}
+        {frontmatter?.description ? <span className="meta-description">{frontmatter.description}</span> : null}
+      </div>
       <div
         ref={contentRef}
         className="md-content"

@@ -1,13 +1,14 @@
-import { Bookmark, BookOpen, ChevronRight, Languages, List, PanelLeft, Scissors, Settings, Sparkles } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronLeft, ChevronRight, Languages, List, PanelLeft, Scissors, Settings, Sparkles } from 'lucide-react';
 import { bookCrumb } from '../bookshelf';
 
-export type FontSize = 'sm' | 'md' | 'lg';
+export type FontSize = 'sm' | 'md' | 'lg' | 'xl';
 
 export interface TopBarProps {
   mode: 'shelf' | 'reader';
   docPath: string | null;
   fontSize: FontSize;
   tocOpen: boolean;
+  showTocButton?: boolean;
   onToggleSidebar: () => void;
   onChangeFontSize: (size: FontSize) => void;
   onToggleToc: () => void;
@@ -30,6 +31,7 @@ const FONT_SIZES: Array<{ value: FontSize; label: string }> = [
   { value: 'sm', label: '小' },
   { value: 'md', label: '中' },
   { value: 'lg', label: '大' },
+  { value: 'xl', label: '特大' },
 ];
 
 export function TopBar({
@@ -37,6 +39,7 @@ export function TopBar({
   docPath,
   fontSize,
   tocOpen,
+  showTocButton = true,
   onToggleSidebar,
   onChangeFontSize,
   onToggleToc,
@@ -182,16 +185,18 @@ export function TopBar({
             <Scissors size={17} aria-hidden="true" />
           </button>
         ) : null}
-        <button
-          className="icon-btn"
-          type="button"
-          aria-label="切换大纲"
-          aria-pressed={tocOpen}
-          title="文章大纲"
-          onClick={onToggleToc}
-        >
-          <List size={17} aria-hidden="true" />
-        </button>
+        {showTocButton ? (
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="切换大纲"
+            aria-pressed={tocOpen}
+            title="文章大纲"
+            onClick={onToggleToc}
+          >
+            <List size={17} aria-hidden="true" />
+          </button>
+        ) : null}
         {onToggleAnnotations ? (
           <button
             className="icon-btn"
@@ -210,7 +215,11 @@ export function TopBar({
       </header>
 
       <header className="topbar-mobile topbar-mobile-minimal">
+        <button className="icon-btn" type="button" aria-label="返回书架" title="返回书架" onClick={onOpenShelf}>
+          <ChevronLeft size={20} aria-hidden="true" />
+        </button>
         <div className="m-title">{fileName || 'Any Reader'}</div>
+        <span className="m-spacer" aria-hidden="true" />
       </header>
     </>
   );

@@ -1,4 +1,4 @@
-import { Bookmark, Check, Maximize2, Minus, Plus, Sparkles, X } from 'lucide-react';
+import { Bookmark, Check, Download, Maximize2, Minus, Plus, RotateCcw, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Annotation, AnnotationTargetType } from '../../shared/types';
 
@@ -79,9 +79,11 @@ export function ImageActions({
   const [sheet, setSheet] = useState<TargetInfo | null>(null);
   const [lightbox, setLightbox] = useState<TargetInfo | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [lightboxBaseWidth, setLightboxBaseWidth] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const hoverRef = useRef<Element | null>(null);
   const longPressRef = useRef<{ timer: number; x: number; y: number; element: Element } | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   useEffect(() => {
     onActiveChange?.(sheet !== null || lightbox !== null);
@@ -95,6 +97,62 @@ export function ImageActions({
       .map((item) => `${item.targetType}:${item.assetKey}`),
   );
 
+  const openLightbox = useCallback((info: TargetInfo) => {
+    const rect = info.element.getBoundingClientRect();
+    const imgEl = info.element instanceof HTMLImageElement ? info.element : null;
+    const base = imgEl && imgEl.naturalWidth > 0 ? Math.min(imgEl.naturalWidth, window.innerWidth * 0.92) : rect.width > 0 ? Math.min(rect.width, window.innerWidth * 0.92) : null;
+    setLightboxBaseWidth(base && base > 40 ? base : null);
+    setZoom(1);
+    setLightbox(info);
+    setSheet(null);
+    hoverRef.current = null;
+    setHover(null);
+  }, []);
+
+  // Single click / tap on an image or Mermaid diagram opens the lightbox directly.
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || !target.closest('.md-content')) return;
+      if (target.closest('a, button, .image-actions-bar')) return;
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+      const el = target.closest(IMAGE_SELECTOR);
+      if (!el) return;
+      const info = targetInfo(el);
+      if (!info) return;
+      openLightbox(info);
+    };
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
+  }, [openLightbox]);
+
+  // Keyboard shortcuts while lightbox is open (Escape / + / - / 0).
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setLightbox(null);
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100));
+      } else if (event.key === '-') {
+        event.preventDefault();
+        setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100));
+      } else if (event.key === '0') {
+        event.preventDefault();
+        setZoom(1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightbox]);
   // Desktop: hover corner toolbar over images / mermaid diagrams.
   useEffect(() => {
     if (isCoarsePointer()) return;
@@ -146,6 +204,7 @@ export function ImageActions({
         y: event.clientY,
         timer: window.setTimeout(() => {
           longPressRef.current = null;
+          suppressNextClickRef.current = true;
           try {
             navigator.vibrate?.(10);
           } catch {
@@ -211,15 +270,10 @@ export function ImageActions({
     [busy, collectedKeys, onCollect, onError, onToast],
   );
 
-  const openLightbox = (info: TargetInfo) => {
-    setZoom(1);
-    setLightbox(info);
-    setSheet(null);
-  };
-
   const hoverInfo = hover?.info ?? null;
   const hoverCollected = hoverInfo ? collectedKeys.has(`${hoverInfo.targetType}:${hoverInfo.assetKey}`) : false;
   const sheetCollected = sheet ? collectedKeys.has(`${sheet.targetType}:${sheet.assetKey}`) : false;
+  const lightboxCollected = lightbox ? collectedKeys.has(`${lightbox.targetType}:${lightbox.assetKey}`) : false;
 
   return (
     <>
@@ -318,17 +372,40 @@ export function ImageActions({
       ) : null}
 
       {lightbox ? (
-        <div className="image-lightbox" role="dialog" aria-label="看大图">
+        <div className="image-lightbox" role="dialog" aria-modal="true" aria-label="看大图">
           <div className="image-lightbox-backdrop" onClick={() => setLightbox(null)} />
           <div className="image-lightbox-stage" onClick={(event) => event.stopPropagation()}>
             <div className="image-lightbox-toolbar">
-              <button type="button" className="icon-btn" aria-label="缩小" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="缩小"
+                title="缩小（-）"
+                onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
+              >
                 <Minus size={17} aria-hidden="true" />
               </button>
               <span className="image-lightbox-zoom">{Math.round(zoom * 100)}%</span>
-              <button type="button" className="icon-btn" aria-label="放大" onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="放大"
+                title="放大（+）"
+                onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))}
+              >
                 <Plus size={17} aria-hidden="true" />
               </button>
+              {zoom !== 1 ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="重置缩放"
+                  title="重置缩放（0）"
+                  onClick={() => setZoom(1)}
+                >
+                  <RotateCcw size={15} aria-hidden="true" />
+                </button>
+              ) : null}
               <span style={{ flex: 1 }} />
               {aiEnabled && onAsk ? (
                 <button
@@ -344,6 +421,16 @@ export function ImageActions({
                   问这张图
                 </button>
               ) : null}
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={lightboxCollected ? '已收藏此图' : '收藏此图'}
+                title={lightboxCollected ? '已收藏' : '收藏'}
+                disabled={busy}
+                onClick={() => void collect(lightbox)}
+              >
+                {lightboxCollected ? <Check size={16} aria-hidden="true" /> : <Bookmark size={16} aria-hidden="true" />}
+              </button>
               {lightbox.targetType === 'image' ? (
                 <a
                   className="icon-btn"
@@ -352,24 +439,45 @@ export function ImageActions({
                   title="下载原图"
                   download
                 >
-                  <Maximize2 size={16} aria-hidden="true" />
+                  <Download size={16} aria-hidden="true" />
                 </a>
               ) : null}
-              <button type="button" className="icon-btn" aria-label="关闭大图" onClick={() => setLightbox(null)}>
+              <button type="button" className="icon-btn" aria-label="关闭大图" title="关闭（Esc）" onClick={() => setLightbox(null)}>
                 <X size={18} aria-hidden="true" />
               </button>
             </div>
-            <div className="image-lightbox-content">
+            <div
+              className="image-lightbox-content"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) setLightbox(null);
+              }}
+            >
               {lightbox.targetType === 'image' ? (
                 <img
                   src={lightbox.element.getAttribute('src') ?? ''}
                   alt={lightbox.quote}
-                  style={{ transform: `scale(${zoom})` }}
+                  style={
+                    zoom === 1
+                      ? undefined
+                      : {
+                          width: lightboxBaseWidth ? `${Math.round(lightboxBaseWidth * zoom)}px` : `${Math.round(zoom * 100)}%`,
+                          maxWidth: 'none',
+                          maxHeight: 'none',
+                        }
+                  }
                 />
               ) : (
                 <div
                   className="image-lightbox-mermaid"
-                  style={{ transform: `scale(${zoom})` }}
+                  style={
+                    zoom === 1
+                      ? undefined
+                      : {
+                          width: lightboxBaseWidth ? `${Math.round(lightboxBaseWidth * zoom)}px` : `${Math.round(zoom * 92)}vw`,
+                          maxWidth: 'none',
+                          maxHeight: 'none',
+                        }
+                  }
                   dangerouslySetInnerHTML={{ __html: lightbox.element.innerHTML }}
                 />
               )}

@@ -1,6 +1,5 @@
 import { CircleAlert, Download, FileText } from 'lucide-react';
 import { fileApiUrl } from '../../shared/path';
-import { isPdfPath } from './registry';
 
 export interface UnsupportedViewerProps {
   docPath: string;
@@ -8,7 +7,6 @@ export interface UnsupportedViewerProps {
 
 export function UnsupportedViewer({ docPath }: UnsupportedViewerProps) {
   const fileName = docPath.slice(docPath.lastIndexOf('/') + 1);
-  const pdf = isPdfPath(docPath);
 
   return (
     <div className="unsupported-viewer">
@@ -18,7 +16,7 @@ export function UnsupportedViewer({ docPath }: UnsupportedViewerProps) {
         </div>
         <div className="pdf-meta">
           <div className="pdf-name">{fileName}</div>
-          <div className="pdf-sub">{pdf ? 'PDF 文档 · 暂不支持在线阅读' : '该格式暂不支持在线预览'}</div>
+          <div className="pdf-sub">该格式暂不支持在线预览</div>
         </div>
         <a className="btn-primary" href={fileApiUrl(docPath)} download>
           <Download size={14} aria-hidden="true" />
@@ -27,9 +25,7 @@ export function UnsupportedViewer({ docPath }: UnsupportedViewerProps) {
       </section>
       <p className="hint">
         <CircleAlert size={13} aria-hidden="true" />
-        {pdf
-          ? 'PDF 在线阅读将在 Phase 2 通过 pdf.js 接入（/api/file 已预留 206 Range 响应）'
-          : '可下载后使用本地应用打开'}
+        可下载后使用本地应用打开
       </p>
     </div>
   );
