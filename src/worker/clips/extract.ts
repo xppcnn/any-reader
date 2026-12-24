@@ -182,7 +182,8 @@ export async function fetchArticle(url: string, allowlist: string, clipId = 'cli
       throw new PermanentClipError(`网站拒绝自动访问（${res.status}），已保留原始链接，可手动补录正文`);
     }
     if (!res.ok) throw new Error(`网站返回 ${res.status}，已保留原始链接`);
-    if (!(res.headers.get('content-type') ?? '').toLowerCase().includes('text/html')) {
+    const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!ct.includes('text/html') && !ct.includes('application/xhtml+xml')) {
       throw new PermanentClipError('目标不是 HTML 文章，已保留原始链接');
     }
     const wechat = isWechatArticleHost(current.hostname);

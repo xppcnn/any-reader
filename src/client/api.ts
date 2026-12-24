@@ -54,9 +54,12 @@ export async function logout(): Promise<void> {
   await request('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
 }
 
-export async function fetchTree(prefix: string): Promise<TreeResponse> {
-  const query = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
-  const res = await request(`/api/tree${query}`, { credentials: 'same-origin' });
+export async function fetchTree(prefix: string, cursor?: string): Promise<TreeResponse> {
+  const params = new URLSearchParams();
+  if (prefix) params.set('prefix', prefix);
+  if (cursor) params.set('cursor', cursor);
+  const query = params.toString();
+  const res = await request(`/api/tree${query ? `?${query}` : ''}`, { credentials: 'same-origin' });
   if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
   return (await res.json()) as TreeResponse;
 }
@@ -65,6 +68,23 @@ export async function fetchFileText(path: string): Promise<string> {
   const res = await request(`/api/file?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
   if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
   return decodeTextBytes(new Uint8Array(await res.arrayBuffer()));
+}
+
+export async function deleteFile(path: string): Promise<void> {
+  const res = await request(`/api/file?path=${encodeURIComponent(path)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+}
+
+export async function deleteFolder(prefix: string): Promise<{ deletedCount: number }> {
+  const res = await request(`/api/folder?prefix=${encodeURIComponent(prefix)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return (await res.json()) as { deletedCount: number };
 }
 
 import type {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bookCrumb, buildShelfBooks, countDirectDocs, formatFolderCountLabel, resolveFirstDoc, stripExtension } from '../src/client/bookshelf';
-import type { TreeResponse } from '../src/shared/types';
+import { bookCrumb, buildShelfBooks, countDirectDocs, formatFolderCountLabel, resolveFirstDoc, selectRecentDocs, stripExtension } from '../src/client/bookshelf';
+import type { ProgressEntry, TreeResponse } from '../src/shared/types';
 
 const tree = (prefix: string, folders: string[], files: Array<[string, number?]>): TreeResponse => ({
   prefix,
@@ -83,5 +83,30 @@ describe('bookCrumb', () => {
     });
     expect(bookCrumb('README.md')).toEqual({ bookName: null, fileName: 'README.md' });
     expect(bookCrumb(null)).toEqual({ bookName: null, fileName: '' });
+  });
+});
+
+describe('selectRecentDocs', () => {
+  const mk = (path: string, updatedAt: number, index = 2, fraction = 0.2): ProgressEntry => ({
+    path,
+    kind: 'markdown',
+    anchor: 'block-2',
+    index,
+    fraction,
+    total: 10,
+    updatedAt,
+    device: 'Test',
+  });
+
+  it('returns up to limit started docs sorted by updatedAt desc while ignoring unstarted or hidden paths', () => {
+    const entries = [
+      mk('book/old.md', 100),
+      mk('book/unstarted.md', 900, 0, 0.01),
+      mk('book/.assets/hidden.md', 950),
+      mk('book/newest.md', 800),
+      mk('README.md', 700),
+      mk('rust/ch2.md', 600),
+    ];
+    expect(selectRecentDocs(entries, 3).map((e) => e.path)).toEqual(['book/newest.md', 'README.md', 'rust/ch2.md']);
   });
 });

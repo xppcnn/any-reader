@@ -2,7 +2,21 @@ import type { Hono } from 'hono';
 import { requireOwner } from '../auth';
 import { applyImageDefinitions, imageWarning, normalizeClipUrl } from '../../shared/clips';
 import { isPermanentClipError } from './policy';
-import { attachClipTranslations, createClip, deleteClip, getClip, listClips, migrateImageAssetKeys, queueArchiveClipImages, retryClip, saveClipMarkdown } from './store';
+import {
+  attachClipProgress,
+  attachClipTranslations,
+  createClip,
+  deleteClip,
+  getClip,
+  getClipCounts,
+  listClips,
+  migrateImageAssetKeys,
+  queueArchiveClipImages,
+  refetchClip,
+  retryClip,
+  saveClipMarkdown,
+  type ClipListMode,
+} from './store';
 
 const UUID = /^[a-z0-9-]{8,64}$/;
 
@@ -13,9 +27,19 @@ function allowedOrigin(request: Request): boolean {
 
 export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
   app.get('/api/clips', requireOwner, async (c) => {
-    const all = c.req.query('archived') === '1';
-    const clips = await listClips(c.env.DB, all);
-    return c.json({ clips: await attachClipTranslations(c.env.DB, clips) });
+    const archivedParam = c.req.query('archived');
+    const mode: ClipListMode = archivedParam === 'only' ? 'archived' : archivedParam === '1' ? 'all' : 'active';
+    const rawLimit = Number(c.req.query('limit'));
+    const rawOffset = Number(c.req.query('offset'));
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    const [{ clips, hasMore }, counts] = await Promise.all([
+      listClips(c.env.DB, mode, { limit, offset }),
+      getClipCounts(c.env.DB),
+    ]);
+    const withTranslations = await attachClipTranslations(c.env.DB, clips);
+    const enriched = await attachClipProgress(c.env.DB, withTranslations);
+    return c.json({ clips: enriched, counts, hasMore });
   });
 
   app.post('/api/clips', requireOwner, async (c) => {
@@ -41,6 +65,19 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     if (!clip) return c.json({ error: '收藏不存在' }, 404);
     if (c.env.CLIPS_QUEUE) {
       try { await c.env.CLIPS_QUEUE.send({ clipId: clip.id, version: clip.version, attempt: 0 }); }
+      catch { /* scanner retries */ }
+    }
+    const { version: _version, ...record } = clip;
+    return c.json({ clip: record });
+  });
+
+  app.post('/api/clips/:id/refetch', requireOwner, async (c) => {
+    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+    if (!UUID.test(c.req.param('id'))) return c.json({ error: '非法收藏 ID' }, 400);
+    const clip = await refetchClip(c.env.DB, c.req.param('id'), Date.now());
+    if (!clip) return c.json({ error: '收藏不存在' }, 404);
+    if (c.env.CLIPS_QUEUE) {
+      try { await c.env.CLIPS_QUEUE.send({ clipId: clip.id, version: clip.version, attempt: 0, refetch: true }); }
       catch { /* scanner retries */ }
     }
     const { version: _version, ...record } = clip;
@@ -98,7 +135,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
   });
 }
 
-export interface ClipJob { clipId: string; version: number; attempt?: number }
+export interface ClipJob { clipId: string; version: number; attempt?: number; refetch?: boolean }
 
 export async function processClip(env: Env, job: ClipJob): Promise<void> {
   const now = Date.now();
@@ -110,7 +147,7 @@ export async function processClip(env: Env, job: ClipJob): Promise<void> {
     if (!clip) return;
     const { saveClipImages } = await import('./images');
     const allowlist = env.CLIP_ALLOWED_HOSTS ?? '';
-    if (claimed.file_path) {
+    if (claimed.file_path && !job.refetch) {
       // Explicit image-only archive/retry: update tail definitions and migrate newly saved image annotation keys, never touch body.
       const object = await env.BUCKET.get(claimed.file_path);
       if (!object) throw new Error('已保存的正文文件不存在');

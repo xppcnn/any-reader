@@ -85,7 +85,7 @@ describe('GET /api/tree', () => {
     expect(bucket.listCalls).toBeGreaterThanOrEqual(3);
   });
 
-  it('marks truncated when more than 5 pages remain', async () => {
+  it('marks truncated when more than 5 pages remain and resumes via ?cursor=', async () => {
     const bucket = new FakeR2Bucket();
     bucket.pageSize = 2;
     for (let i = 1; i <= 22; i += 1) bucket.put(`file${String(i).padStart(2, '0')}.md`, 'x');
@@ -96,6 +96,13 @@ describe('GET /api/tree', () => {
     expect(res.status).toBe(200);
     expect(body.truncated).toBe(true);
     expect(body.files).toHaveLength(10);
+    expect(body.nextCursor).toBeTruthy();
     expect(bucket.listCalls).toBe(5);
+
+    const page2Res = await requestWithCookie(env, cookie, `/api/tree?cursor=${encodeURIComponent(body.nextCursor!)}`);
+    const page2 = (await page2Res.json()) as TreeResponse;
+    expect(page2Res.status).toBe(200);
+    expect(page2.files).toHaveLength(10);
+    expect(page2.files[0]?.name).not.toBe(body.files[0]?.name);
   });
 });

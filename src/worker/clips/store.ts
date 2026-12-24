@@ -1,4 +1,4 @@
-import type { ClipImage, ClipRecord, ClipStatus, ClipTranslationState } from '../../shared/clips';
+import type { ClipImage, ClipProgressState, ClipRecord, ClipStatus, ClipTranslationState } from '../../shared/clips';
 import { isValidKey } from '../../shared/path';
 import { safeClipTitle } from '../../shared/clips';
 import {
@@ -29,10 +29,41 @@ function map(row: Row): ClipRecord {
     createdAt: row.created_at, updatedAt: row.updated_at, error: row.error, warnings, images, archivedAt: row.archived_at };
 }
 
-export async function listClips(db: D1Database, includeArchived = false): Promise<ClipRecord[]> {
-  const where = includeArchived ? '' : 'WHERE archived_at IS NULL ';
-  const { results } = await db.prepare(`SELECT * FROM clips ${where}ORDER BY created_at DESC, id DESC LIMIT 200`).all<Row>();
-  return results.map(map);
+export type ClipListMode = 'active' | 'archived' | 'all';
+
+export async function listClips(
+  db: D1Database,
+  mode: boolean | ClipListMode = false,
+  options: { limit?: number; offset?: number } = {},
+): Promise<{ clips: ClipRecord[]; hasMore: boolean }> {
+  const resolved: ClipListMode = typeof mode === 'boolean' ? (mode ? 'all' : 'active') : mode;
+  const where =
+    resolved === 'active'
+      ? 'WHERE archived_at IS NULL '
+      : resolved === 'archived'
+        ? 'WHERE archived_at IS NOT NULL '
+        : '';
+  const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+  const { results } = await db
+    .prepare(`SELECT * FROM clips ${where}ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .bind(limit + 1, offset)
+    .all<Row>();
+  const hasMore = results.length > limit;
+  const slice = hasMore ? results.slice(0, limit) : results;
+  return { clips: slice.map(map), hasMore };
+}
+
+export async function getClipCounts(db: D1Database): Promise<{ active: number; archived: number }> {
+  const row = await db
+    .prepare(
+      'SELECT COALESCE(SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END), 0) AS active, COALESCE(SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived FROM clips',
+    )
+    .first<{ active: number; archived: number }>();
+  return {
+    active: Number(row?.active ?? 0),
+    archived: Number(row?.archived ?? 0),
+  };
 }
 
 export async function getClip(db: D1Database, id: string): Promise<ClipRecord | null> {
@@ -42,7 +73,14 @@ export async function getClip(db: D1Database, id: string): Promise<ClipRecord | 
 
 export async function createClip(db: D1Database, url: string, canonical: string, now: number): Promise<{ clip: ClipRecord; created: boolean }> {
   const existing = await db.prepare('SELECT * FROM clips WHERE canonical_url = ?').bind(canonical).first<Row>();
-  if (existing) return { clip: map(existing), created: false };
+  if (existing) {
+    if (existing.archived_at !== null) {
+      await db.prepare('UPDATE clips SET archived_at = NULL, updated_at = ? WHERE id = ?').bind(now, existing.id).run();
+      const restored = await getClip(db, existing.id);
+      if (restored) return { clip: restored, created: false };
+    }
+    return { clip: map(existing), created: false };
+  }
   const id = `${now.toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
   const title = new URL(url).hostname;
   await db.prepare('INSERT OR IGNORE INTO clips (id, source_url, canonical_url, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -55,6 +93,14 @@ export async function createClip(db: D1Database, url: string, canonical: string,
 export async function retryClip(db: D1Database, id: string, now: number): Promise<(ClipRecord & { version: number }) | null> {
   const row = await db.prepare("UPDATE clips SET status = 'queued', version = version + 1, attempts = 0, lease_until = 0, error = '', updated_at = ? WHERE id = ? RETURNING *, version AS task_version")
     .bind(now, id).first<Row & { task_version: number }>();
+  return row ? { ...map(row), version: row.task_version } : null;
+}
+
+export async function refetchClip(db: D1Database, id: string, now: number): Promise<(ClipRecord & { version: number }) | null> {
+  const row = await db
+    .prepare("UPDATE clips SET status = 'queued', version = version + 1, attempts = 0, lease_until = 0, error = '', archived_at = NULL, updated_at = ? WHERE id = ? RETURNING *, version AS task_version")
+    .bind(now, id)
+    .first<Row & { task_version: number }>();
   return row ? { ...map(row), version: row.task_version } : null;
 }
 
@@ -202,6 +248,37 @@ export async function attachClipTranslations(
   });
 }
 
+export async function attachClipProgress(db: D1Database, clips: ClipRecord[]): Promise<ClipRecord[]> {
+  const paths = Array.from(new Set(clips.map((c) => c.filePath).filter(Boolean)));
+  if (paths.length === 0) return clips;
+
+  const byPath = new Map<string, ClipProgressState>();
+  for (let start = 0; start < paths.length; start += DOC_LOOKUP_CHUNK) {
+    const chunk = paths.slice(start, start + DOC_LOOKUP_CHUNK);
+    const placeholders = chunk.map(() => '?').join(', ');
+    try {
+      const rows = await db
+        .prepare(`SELECT doc_path, fraction, updated_at FROM reading_progress WHERE doc_path IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ doc_path: string; fraction: number; updated_at: number }>();
+      for (const row of rows.results ?? []) {
+        byPath.set(row.doc_path, {
+          fraction: Number(row.fraction) || 0,
+          updatedAt: Number(row.updated_at) || 0,
+        });
+      }
+    } catch (error) {
+      if (!isNoSuchTableError(error)) throw error;
+    }
+  }
+
+  return clips.map((clip) => {
+    if (!clip.filePath) return clip;
+    const progress = byPath.get(clip.filePath);
+    return progress ? { ...clip, progress } : clip;
+  });
+}
+
 export async function deleteClip(env: Env, id: string): Promise<boolean> {
   const existing = await getClip(env.DB, id);
   if (!existing) return false;
@@ -238,16 +315,24 @@ export async function deleteClip(env: Env, id: string): Promise<boolean> {
     }
   }
   try {
-    const listed = await env.BUCKET.list({ prefix: assetPrefix, limit: 100 });
-    for (const obj of listed.objects ?? []) {
-      if (obj.key.startsWith(assetPrefix)) keysToDelete.add(obj.key);
+    let cursor: string | undefined;
+    for (;;) {
+      const listed = await env.BUCKET.list({ prefix: assetPrefix, cursor, limit: 1000 });
+      for (const obj of listed.objects ?? []) {
+        if (obj.key.startsWith(assetPrefix)) keysToDelete.add(obj.key);
+      }
+      if (!listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
     }
   } catch {
     // Best-effort sweep of partial asset uploads.
   }
 
   if (keysToDelete.size > 0) {
-    await env.BUCKET.delete(Array.from(keysToDelete));
+    const allKeys = Array.from(keysToDelete);
+    for (let i = 0; i < allKeys.length; i += 500) {
+      await env.BUCKET.delete(allKeys.slice(i, i + 500));
+    }
   }
 
   return true;
@@ -257,7 +342,10 @@ export async function saveClipMarkdown(env: Env, clip: ClipRecord, title: string
   const stillExists = await env.DB.prepare('SELECT id FROM clips WHERE id = ?').bind(clip.id).first<{ id: string }>();
   if (!stillExists) return clip;
   const date = new Date(clip.createdAt).toISOString().slice(0, 10);
-  const path = `剪藏/${date}-${safeClipTitle(title)}-${clip.id.slice(-8)}.md`;
+  const path =
+    clip.filePath && clip.filePath.startsWith('剪藏/') && isValidKey(clip.filePath)
+      ? clip.filePath
+      : `剪藏/${date}-${safeClipTitle(title)}-${clip.id.slice(-8)}.md`;
   if (!isValidKey(path)) throw new Error('生成文件路径失败');
   const frontmatter = ['---', `title: ${JSON.stringify(title)}`, `source: ${JSON.stringify(clip.sourceUrl)}`, `created: ${new Date(clip.createdAt).toISOString()}`, '---', '', ''].join('\n');
   await env.BUCKET.put(path, frontmatter + markdown, { httpMetadata: { contentType: 'text/markdown; charset=utf-8' } });

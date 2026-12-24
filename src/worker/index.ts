@@ -11,6 +11,7 @@ import {
 } from './auth';
 import { listTree } from './tree';
 import { buildFileResponseHeaders, parseRangeHeader } from './file';
+import { deleteLibraryFile, deleteLibraryFolder, isSameOrigin } from './library';
 import { deleteProgress, getProgress, listProgress, putProgress, validateProgressInput } from './progress';
 import { handleUpload } from './upload';
 import {
@@ -38,8 +39,9 @@ import './env';
 export const app = new Hono<{ Bindings: Env }>();
 
 app.get('/api/auth/me', async (c) => {
-  const { ok, username } = await isAuthenticated(c.req.raw, c.env);
+  const { ok, username, renewedCookie } = await isAuthenticated(c.req.raw, c.env);
   if (!ok) return c.json({ authenticated: false });
+  if (renewedCookie) c.header('Set-Cookie', renewedCookie);
   const ai = isAiConfigured(c.env);
   return c.json({ authenticated: true, username, role: 'owner', features: { ai, aiVision: ai } });
 });
@@ -75,7 +77,8 @@ app.post('/api/auth/logout', (c) => {
 app.get('/api/tree', requireOwner, async (c) => {
   const prefix = c.req.query('prefix') ?? '';
   if (!isValidPrefix(prefix)) return c.json({ error: '非法目录前缀' }, 400);
-  const tree = await listTree(c.env.BUCKET, prefix);
+  const cursor = c.req.query('cursor') ?? undefined;
+  const tree = await listTree(c.env.BUCKET, prefix, cursor);
   return c.json(tree);
 });
 
@@ -122,6 +125,22 @@ app.on('HEAD', '/api/file', requireOwner, async (c) => {
   const etag = head.httpEtag || head.etag;
   const headers = buildFileResponseHeaders(key, etag, head.size);
   return new Response(null, { status: 200, headers });
+});
+
+app.delete('/api/file', requireOwner, async (c) => {
+  if (!isSameOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  const key = c.req.query('path') ?? '';
+  if (!isValidKey(key)) return c.json({ error: '非法文件路径' }, 400);
+  const result = await deleteLibraryFile(c.env, key);
+  return c.json(result);
+});
+
+app.delete('/api/folder', requireOwner, async (c) => {
+  if (!isSameOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  const prefix = c.req.query('prefix') ?? '';
+  if (!prefix || !prefix.endsWith('/') || !isValidPrefix(prefix)) return c.json({ error: '非法目录前缀' }, 400);
+  const result = await deleteLibraryFolder(c.env, prefix);
+  return c.json(result);
 });
 
 app.put('/api/upload', requireOwner, async (c) => {

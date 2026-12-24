@@ -21,6 +21,11 @@ export interface ClipTranslationState {
   error: string;
 }
 
+export interface ClipProgressState {
+  fraction: number;
+  updatedAt: number;
+}
+
 export interface ClipRecord {
   id: string;
   sourceUrl: string;
@@ -34,10 +39,13 @@ export interface ClipRecord {
   images: ClipImage[];
   archivedAt: number | null;
   translation?: ClipTranslationState | null;
+  progress?: ClipProgressState | null;
 }
 
 export interface ClipsResponse {
   clips: ClipRecord[];
+  counts?: { active: number; archived: number };
+  hasMore?: boolean;
 }
 
 const TRACKING = /^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid|ref)$/i;
@@ -103,6 +111,27 @@ export function normalizeClipUrl(raw: string): string | null {
   return url.href;
 }
 
+function trimTrailingUrlPunctuation(candidate: string): string {
+  let clean = candidate;
+  for (;;) {
+    const withoutPunct = clean.replace(/[,.;!?，。；！？）]+$/, '');
+    if (withoutPunct !== clean) {
+      clean = withoutPunct;
+      continue;
+    }
+    if (clean.endsWith(')')) {
+      const opens = (clean.match(/\(/g) ?? []).length;
+      const closes = (clean.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        clean = clean.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return clean;
+}
+
 /** Android often shares links in text/title rather than url. */
 export function extractSharedUrls(params: URLSearchParams): string[] {
   const found = new Set<string>();
@@ -110,7 +139,7 @@ export function extractSharedUrls(params: URLSearchParams): string[] {
     const value = params.get(key) ?? '';
     if (!value) continue;
     for (const candidate of value.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
-      const clean = candidate.replace(/[),.;!?，。；！？）]+$/, '');
+      const clean = trimTrailingUrlPunctuation(candidate);
       const url = normalizeClipUrl(clean);
       if (url) found.add(url);
       if (found.size >= 5) return [...found];
@@ -122,7 +151,7 @@ export function extractSharedUrls(params: URLSearchParams): string[] {
 /** Extracts the first normalized HTTP(S) URL from arbitrary clipboard text (e.g. WeChat / X share copy). */
 export function extractFirstUrlFromText(text: string): string | null {
   for (const candidate of text.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
-    const clean = candidate.replace(/[),.;!?，。；！？）]+$/, '');
+    const clean = trimTrailingUrlPunctuation(candidate);
     const url = normalizeClipUrl(clean);
     if (url) return url;
   }

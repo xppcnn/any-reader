@@ -347,4 +347,118 @@ describe('clip worker faults', () => {
       totalCount: 8,
     });
   });
+
+  it('returns accurate active/archived counts, reading progress, and offset/limit pagination on GET /api/clips', async () => {
+    const { env, db } = setup({ allowed: 'article.example' });
+    const cookie = await loginCookie(env);
+    const id1 = await create(env, cookie, 'https://article.example/one');
+    const id2 = await create(env, cookie, 'https://article.example/two');
+    const id3 = await create(env, cookie, 'https://article.example/three');
+    vi.stubGlobal('fetch', async () => new Response(articleHtml, { headers: { 'content-type': 'text/html' } }));
+    await processClip(env, { clipId: id1, version: 1 });
+
+    // Archive id3
+    await requestWithCookie(env, cookie, `/api/clips/${id3}/archive`, {
+      method: 'PATCH',
+      headers: { ...ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
+    });
+
+    // Seed reading progress for id1
+    const row1 = db.prepare('SELECT file_path FROM clips WHERE id = ?').get(id1) as { file_path: string };
+    await db
+      .prepare("INSERT INTO reading_progress (doc_path, kind, anchor, block_index, fraction, total, updated_at, device) VALUES (?, 'markdown', 'b2', 2, 0.65, 10, ?, 'mac')")
+      .bind(row1.file_path, 1_700_000_000_000)
+      .run();
+
+    const page1 = await requestWithCookie(env, cookie, '/api/clips?limit=1&offset=0');
+    expect(page1.status).toBe(200);
+    const body1 = (await page1.json()) as {
+      clips: Array<{ id: string; progress?: { fraction: number; updatedAt: number } | null }>;
+      counts: { active: number; archived: number };
+      hasMore: boolean;
+    };
+    expect(body1.counts).toEqual({ active: 2, archived: 1 });
+    expect(body1.clips).toHaveLength(1);
+    expect(body1.hasMore).toBe(true);
+
+    const fullActive = await requestWithCookie(env, cookie, '/api/clips');
+    const fullBody = (await fullActive.json()) as typeof body1;
+    expect(fullBody.counts).toEqual({ active: 2, archived: 1 });
+    expect(fullBody.hasMore).toBe(false);
+    const found1 = fullBody.clips.find((c) => c.id === id1);
+    const found2 = fullBody.clips.find((c) => c.id === id2);
+    expect(found1?.progress).toEqual({ fraction: 0.65, updatedAt: 1_700_000_000_000 });
+    expect(found2?.progress ?? null).toBeNull();
+  });
+
+  it('auto-restores an archived clip when the same URL is submitted again', async () => {
+    const { env } = setup();
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://blog.example/archived-item');
+    await requestWithCookie(env, cookie, `/api/clips/${id}/archive`, {
+      method: 'PATCH',
+      headers: { ...ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
+    });
+
+    const resubmit = await postClip(env, cookie, 'https://blog.example/archived-item');
+    expect(resubmit.status).toBe(200);
+    const data = (await resubmit.json()) as { clip: { id: string; archivedAt: number | null }; created: boolean };
+    expect(data.created).toBe(false);
+    expect(data.clip.id).toBe(id);
+    expect(data.clip.archivedAt).toBeNull();
+  });
+
+  it('supports POST /api/clips/:id/refetch to re-extract full article content and accepts application/xhtml+xml', async () => {
+    const { env, bucket, sent } = setup({ allowed: 'article.example' });
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://article.example/xhtml-doc');
+
+    const v1Html = '<!doctype html><html><head><title>旧版本</title></head><body><article><h1>旧版本</h1><p>' +
+      '这是第一次抓取的内容段落，包含足够长度的可读文字用于通过正文提取校验。'.repeat(6) + '</p></article></body></html>';
+    const v2Xhtml = '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>更新后版本</title></head><body><article><h1>更新后版本</h1><p>' +
+      '这是重新抓取后更新的正文内容，包含足够长度的可读文字用于通过正文提取校验。'.repeat(6) + '</p></article></body></html>';
+
+    vi.stubGlobal('fetch', async () => new Response(v1Html, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
+    await processClip(env, { clipId: id, version: 1 });
+
+    // Refetch requires same-origin
+    expect((await requestWithCookie(env, cookie, `/api/clips/${id}/refetch`, { method: 'POST' })).status).toBe(403);
+
+    const refetchRes = await requestWithCookie(env, cookie, `/api/clips/${id}/refetch`, {
+      method: 'POST',
+      headers: ORIGIN,
+    });
+    expect(refetchRes.status).toBe(200);
+    const refetched = (await refetchRes.json()) as { clip: { status: string; filePath: string } };
+    expect(refetched.clip.status).toBe('queued');
+    expect(sent.at(-1)).toMatchObject({ clipId: id, version: 2, refetch: true });
+
+    vi.stubGlobal('fetch', async () => new Response(v2Xhtml, { headers: { 'content-type': 'application/xhtml+xml; charset=utf-8' } }));
+    await processClip(env, { clipId: id, version: 2, refetch: true });
+
+    const listRes = await requestWithCookie(env, cookie, '/api/clips');
+    const listBody = (await listRes.json()) as { clips: Array<{ id: string; title: string; filePath: string; status: string }> };
+    const updated = listBody.clips.find((c) => c.id === id)!;
+    expect(updated.title).toBe('更新后版本');
+    expect(updated.status).toBe('ready');
+    const text = await (await bucket.get(updated.filePath))!.text();
+    expect(text).toContain('重新抓取后更新的正文内容');
+  });
+
+  it('sweeps paginated >100 clip assets on deleteClip', async () => {
+    const { env, bucket } = setup();
+    bucket.pageSize = 3;
+    const cookie = await loginCookie(env);
+    const id = await create(env, cookie, 'https://blog.example/many-assets');
+    for (let i = 1; i <= 7; i += 1) {
+      bucket.put(`剪藏/.assets/${id}/img-${i}.png`, png);
+    }
+    const delRes = await requestWithCookie(env, cookie, `/api/clips/${id}`, { method: 'DELETE', headers: ORIGIN });
+    expect(delRes.status).toBe(200);
+    for (let i = 1; i <= 7; i += 1) {
+      expect(await bucket.head(`剪藏/.assets/${id}/img-${i}.png`)).toBeNull();
+    }
+  });
 });

@@ -79,23 +79,37 @@ export async function signSession(expiresAtUnixSec: number, config: AuthConfig):
   return `${payload}.${toBase64Url(new Uint8Array(signature))}`;
 }
 
+export async function verifySessionWithExpiry(
+  token: string,
+  config: AuthConfig,
+  nowUnixSec: number = Math.floor(Date.now() / 1000),
+): Promise<{ ok: true; expiresAt: number } | { ok: false }> {
+  const match = /^v1\.(\d{1,15})\.([A-Za-z0-9_-]+)$/.exec(token);
+  if (!match) return { ok: false };
+  const expiresAt = Number(match[1]);
+  const signaturePart = match[2] ?? '';
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= nowUnixSec) return { ok: false };
+  const provided = fromBase64Url(signaturePart);
+  if (!provided) return { ok: false };
+  const key = await importSigningKey(config.keyMaterial);
+  const expected = new Uint8Array(
+    await crypto.subtle.sign('HMAC', key, encoder.encode(`v1.${expiresAt}`)),
+  );
+  if (!timingSafeEqual(provided, expected)) return { ok: false };
+  return { ok: true, expiresAt };
+}
+
 export async function verifySession(
   token: string,
   config: AuthConfig,
   nowUnixSec: number = Math.floor(Date.now() / 1000),
 ): Promise<boolean> {
-  const match = /^v1\.(\d{1,15})\.([A-Za-z0-9_-]+)$/.exec(token);
-  if (!match) return false;
-  const expiresAt = Number(match[1]);
-  const signaturePart = match[2] ?? '';
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= nowUnixSec) return false;
-  const provided = fromBase64Url(signaturePart);
-  if (!provided) return false;
-  const key = await importSigningKey(config.keyMaterial);
-  const expected = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, encoder.encode(`v1.${expiresAt}`)),
-  );
-  return timingSafeEqual(provided, expected);
+  const result = await verifySessionWithExpiry(token, config, nowUnixSec);
+  return result.ok;
+}
+
+export function shouldRenewSession(expiresAt: number, nowUnixSec: number = Math.floor(Date.now() / 1000)): boolean {
+  return expiresAt - nowUnixSec < SESSION_TTL_SECONDS / 2;
 }
 
 export function parseCookie(header: string | null | undefined, name: string): string | null {
@@ -157,20 +171,35 @@ export function buildClearCookie(requestUrl: string): string {
   return `${COOKIE_NAME}=; ${cookieAttributes(requestUrl, 0)}`;
 }
 
-export async function isAuthenticated(request: Request, env: Env): Promise<{ ok: boolean; username?: string }> {
+export async function isAuthenticated(
+  request: Request,
+  env: Env,
+): Promise<{ ok: boolean; username?: string; renewedCookie?: string }> {
   const config = readAuthConfig(env);
   if (!config) return { ok: false };
   const token = parseCookie(request.headers.get('cookie'), COOKIE_NAME);
   if (!token) return { ok: false };
-  const valid = await verifySession(token, config);
-  return valid ? { ok: true, username: config.username } : { ok: false };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const result = await verifySessionWithExpiry(token, config, nowSec);
+  if (!result.ok) return { ok: false };
+  let renewedCookie: string | undefined;
+  if (shouldRenewSession(result.expiresAt, nowSec)) {
+    const nextToken = await signSession(nowSec + SESSION_TTL_SECONDS, config);
+    renewedCookie = buildSessionCookie(nextToken, request.url, SESSION_TTL_SECONDS);
+  }
+  return { ok: true, username: config.username, renewedCookie };
 }
 
 export const requireOwner: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const config = readAuthConfig(c.env);
   if (!config) return c.json({ error: '服务端账号未配置' }, 500);
   const token = parseCookie(c.req.header('cookie'), COOKIE_NAME);
-  const valid = token ? await verifySession(token, config) : false;
-  if (!valid) return c.json({ error: '未登录或会话已过期' }, 401);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const result = token ? await verifySessionWithExpiry(token, config, nowSec) : { ok: false as const };
+  if (!result.ok) return c.json({ error: '未登录或会话已过期' }, 401);
+  if (shouldRenewSession(result.expiresAt, nowSec)) {
+    const nextToken = await signSession(nowSec + SESSION_TTL_SECONDS, config);
+    c.header('Set-Cookie', buildSessionCookie(nextToken, c.req.url, SESSION_TTL_SECONDS));
+  }
   await next();
 };

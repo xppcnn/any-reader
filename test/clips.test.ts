@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { applyImageDefinitions, detectClipSourceKind, extractSharedUrls, imageWarning, normalizeClipUrl, prepareImageRefs, safeClipTitle } from '../src/shared/clips';
+import { applyImageDefinitions, detectClipSourceKind, extractFirstUrlFromText, extractSharedUrls, imageWarning, normalizeClipUrl, prepareImageRefs, safeClipTitle } from '../src/shared/clips';
 import { extractArticle } from '../src/worker/clips/extract';
 import { saveClipImages } from '../src/worker/clips/images';
 import { allowedHosts, assertPublicHostname, checkedTarget, isPrivateOrReservedIp, parseClipPolicy, PermanentClipError } from '../src/worker/clips/policy';
@@ -21,6 +21,13 @@ describe('clip URLs', () => {
     const params = new URLSearchParams({ text: '推荐 https://example.com/a?utm_source=x，另外 https://example.com/b', title: 'https://example.com/a' });
     expect(extractSharedUrls(params)).toEqual(['https://example.com/a', 'https://example.com/b']);
     expect(extractSharedUrls(new URLSearchParams('url=https%3A%2F%2Fexample.com%2Fa&text=https%3A%2F%2Fexample.com%2Fa'))).toEqual(['https://example.com/a']);
+  });
+  it('preserves balanced trailing parentheses in Wikipedia-style URLs while stripping unmatched outer parens', () => {
+    const wiki = 'https://en.wikipedia.org/wiki/Rust_(programming_language)';
+    expect(extractFirstUrlFromText(`参考 ${wiki}。`)).toBe(wiki);
+    expect(extractFirstUrlFromText(`(见 ${wiki})`)).toBe(wiki);
+    expect(extractSharedUrls(new URLSearchParams({ text: `(${wiki})` }))).toEqual([wiki]);
+    expect(extractFirstUrlFromText('(https://example.com/a)')).toBe('https://example.com/a');
   });
   it('normalizes WeChat and X URLs cleanly and detects source kinds', () => {
     expect(

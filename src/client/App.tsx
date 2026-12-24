@@ -10,6 +10,7 @@ import {
   createAnnotation as createAnnotationApi,
   createQaEntry,
   deleteAnnotation as deleteAnnotationApi,
+  deleteFile as deleteFileApi,
   fetchAllProgress,
   fetchAnnotations,
   fetchFileText,
@@ -30,6 +31,7 @@ import { ReadingProgressChrome } from './components/ReadingProgressChrome';
 import { extractSharedUrls } from '../shared/clips';
 import { findSiblingDocs, parentPrefixOf, type SiblingDoc, type SiblingNav } from './navigation';
 import { LoginView } from './components/LoginView';
+import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
 import { MobileRadialMenu, type RadialMenuItem } from './components/MobileRadialMenu';
 import { SidebarTree } from './components/SidebarTree';
 import { TopBar, type FontSize } from './components/TopBar';
@@ -134,6 +136,7 @@ export default function App() {
   const [suppressRestore, setSuppressRestore] = useState(false);
   const [docState, setDocState] = useState<DocState>({ status: 'idle' });
   const [reloadToken, setReloadToken] = useState(0);
+  const [libraryVersion, setLibraryVersion] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tocOpen, setTocOpen] = useState<boolean>(() => window.innerWidth >= 1280);
   const [drawer, setDrawer] = useState<'nav' | 'annotations' | null>(null);
@@ -147,8 +150,11 @@ export default function App() {
   const [askTarget, setAskTarget] = useState<AskTarget | null>(null);
   const [askSession, setAskSession] = useState(0);
   const [shelfAnnotations, setShelfAnnotations] = useState(false);
-  const initialClipUrls = useMemo(() => extractSharedUrls(new URLSearchParams(window.location.search)), []);
-  const [clipsOpen, setClipsOpen] = useState(initialClipUrls.length > 0);
+  const [sharedClipUrls, setSharedClipUrls] = useState<string[]>(() =>
+    extractSharedUrls(new URLSearchParams(window.location.search)),
+  );
+  const [clipsOpen, setClipsOpen] = useState(() => sharedClipUrls.length > 0);
+  const [reauthOpen, setReauthOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; left: number } | null>(null);
   const pendingJumpRef = useRef<Annotation | null>(null);
@@ -225,12 +231,13 @@ export default function App() {
   }, [drawer]);
 
   useEffect(() => {
-    if (initialClipUrls.length === 0) return;
+    if (auth !== 'authenticated' || sharedClipUrls.length === 0) return;
     const params = new URLSearchParams(window.location.search);
+    if (!['clip', 'url', 'text', 'title'].some((key) => params.has(key))) return;
     for (const key of ['clip', 'url', 'text', 'title']) params.delete(key);
     const query = params.toString();
     window.history.replaceState({}, '', (query ? `/?${query}` : '/') + window.location.hash);
-  }, [initialClipUrls]);
+  }, [auth, sharedClipUrls]);
 
   const checkAuth = useCallback(() => {
     setAuth((prev) => (prev === 'authenticated' ? prev : 'loading'));
@@ -307,13 +314,26 @@ export default function App() {
   }, []);
 
   const handleUnauthorized = useCallback(() => {
-    setAuth('unauthenticated');
-    setDocPath(null);
-    setDocHash(null);
-    setDocState({ status: 'idle' });
-    setDrawer(null);
-    setSettingsOpen(false);
+    setAuth((current) => {
+      if (current === 'authenticated') {
+        setReauthOpen(true);
+        return current;
+      }
+      return 'unauthenticated';
+    });
   }, []);
+
+  const handleReauthLogin = async (loginUsername: string, password: string) => {
+    await apiLogin(loginUsername, password);
+    const me = await fetchMe();
+    if (!me.authenticated) {
+      throw new Error('登录会话未能保存：请确认通过 HTTPS 或 localhost / 局域网地址访问');
+    }
+    setUsername(me.username ?? loginUsername);
+    setAiEnabled(Boolean(me.features?.ai));
+    setReauthOpen(false);
+    setToast('已重新登录');
+  };
 
   useEffect(() => {
     if (auth !== 'authenticated') return;
@@ -379,6 +399,34 @@ export default function App() {
     window.history.pushState({}, '', '/');
   }, []);
 
+  const notify = useCallback((message: string) => setToast(message), []);
+
+  const bumpLibraryVersion = useCallback(() => {
+    siblingTreeCacheRef.current.clear();
+    setLibraryVersion((v) => v + 1);
+  }, []);
+
+  const handleDeleteSidebarFile = useCallback(
+    async (path: string) => {
+      try {
+        await deleteFileApi(path);
+        bumpLibraryVersion();
+        if (path === docPath) {
+          openShelf();
+        } else {
+          notify('已删除文件');
+        }
+      } catch (error: unknown) {
+        if (error instanceof ApiRequestError && error.status === 401) {
+          handleUnauthorized();
+          return;
+        }
+        notify(error instanceof Error && error.message ? error.message : '删除失败');
+      }
+    },
+    [bumpLibraryVersion, docPath, handleUnauthorized, notify, openShelf],
+  );
+
   const openBookDefault = useCallback(
     (bookName: string) => {
       const prefix = `${bookName}/`;
@@ -420,7 +468,13 @@ export default function App() {
     } catch {
       // Clearing client state still logs the user out of this tab.
     }
-    handleUnauthorized();
+    setReauthOpen(false);
+    setAuth('unauthenticated');
+    setDocPath(null);
+    setDocHash(null);
+    setDocState({ status: 'idle' });
+    setDrawer(null);
+    setSettingsOpen(false);
     setTocOpen(window.innerWidth >= 1280);
     setShelfAnnotations(false);
     window.history.replaceState({}, '', '/');
@@ -443,8 +497,6 @@ export default function App() {
     suppressRestore,
     onUnauthorized: handleUnauthorized,
   });
-
-  const notify = useCallback((message: string) => setToast(message), []);
 
   useEffect(() => {
     if (!toast) return;
@@ -856,6 +908,11 @@ export default function App() {
     [annotations, docKind, docPath],
   );
 
+  const closeClips = useCallback(() => {
+    setClipsOpen(false);
+    setSharedClipUrls([]);
+  }, []);
+
   if (auth === 'loading') {
     return <div className="boot-screen">正在验证登录状态…</div>;
   }
@@ -905,6 +962,16 @@ export default function App() {
     </Suspense>
   ) : null;
 
+  const reauthOverlay = reauthOpen ? (
+    <LoginView
+      modal
+      notice="登录会话已过期，重新登录后可继续当前阅读"
+      theme={theme}
+      onToggleTheme={() => setThemePref(theme === 'light' ? 'dark' : 'light')}
+      onLogin={handleReauthLogin}
+    />
+  ) : null;
+
   if (!docPath) {
     return (
       <>
@@ -931,26 +998,34 @@ export default function App() {
                   <GlobalAnnotationsView onOpenAnnotation={handleOpenGlobalAnnotation} onUnauthorized={handleUnauthorized} />
                 </Suspense>
               ) : (
-                <Bookshelf onOpenFile={openDoc} onUnauthorized={handleUnauthorized} />
+                <Bookshelf
+                  onOpenFile={openDoc}
+                  onUnauthorized={handleUnauthorized}
+                  refreshToken={libraryVersion}
+                />
               )}
             </div>
           </div>
         </div>
         {clipsOpen ? (
-          <Suspense fallback={null}>
-            <ClipPanel
-              urls={initialClipUrls}
-              aiEnabled={aiEnabled}
-              onOpenFile={(path) => {
-                setClipsOpen(false);
-                openDoc(path);
-              }}
-              onClose={() => setClipsOpen(false)}
-              onUnauthorized={handleUnauthorized}
-            />
-          </Suspense>
+          <ChunkErrorBoundary>
+            <Suspense fallback={null}>
+              <ClipPanel
+                urls={sharedClipUrls}
+                aiEnabled={aiEnabled}
+                onOpenFile={(path) => {
+                  closeClips();
+                  openDoc(path);
+                }}
+                onLibraryChange={bumpLibraryVersion}
+                onClose={closeClips}
+                onUnauthorized={handleUnauthorized}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
         ) : null}
         {settingsPanel}
+        {reauthOverlay}
       </>
     );
   }
@@ -1112,12 +1187,14 @@ export default function App() {
             <SidebarTree
               activePath={docPath}
               onSelectFile={(path) => openDoc(path)}
+              onDeleteFile={handleDeleteSidebarFile}
               onUnauthorized={handleUnauthorized}
+              refreshToken={libraryVersion}
             />
           </div>
           <div className="sidebar-note">
             <span className="dot" />
-            R2 私有桶 · any-reader-files
+            R2 私有书库
           </div>
         </aside>
 
@@ -1185,7 +1262,7 @@ export default function App() {
             </div>
           ) : null}
           <div className="article-scroll">
-            {contentNode}
+            <ChunkErrorBoundary>{contentNode}</ChunkErrorBoundary>
             {docState.status === 'ready' ? (
               <ChapterNav prev={siblings.prev} next={siblings.next} onSelect={(path) => openDoc(path)} />
             ) : null}
@@ -1339,7 +1416,9 @@ export default function App() {
                       openDoc(path);
                       setDrawer(null);
                     }}
+                    onDeleteFile={handleDeleteSidebarFile}
                     onUnauthorized={handleUnauthorized}
+                    refreshToken={libraryVersion}
                   />
                 </div>
               ) : (
@@ -1366,23 +1445,28 @@ export default function App() {
       </div>
       <MobileRadialMenu items={radialItems} hidden={radialHidden} />
       {clipsOpen ? (
-        <Suspense fallback={null}>
-          <ClipPanel
-            urls={initialClipUrls}
-            aiEnabled={aiEnabled}
-            onOpenFile={(path) => {
-              setClipsOpen(false);
-              openDoc(path);
-            }}
-            onDeletedFile={(path) => {
-              if (path && path === docPath) openShelf();
-            }}
-            onClose={() => setClipsOpen(false)}
-            onUnauthorized={handleUnauthorized}
-          />
-        </Suspense>
+        <ChunkErrorBoundary>
+          <Suspense fallback={null}>
+            <ClipPanel
+              urls={sharedClipUrls}
+              aiEnabled={aiEnabled}
+              onOpenFile={(path) => {
+                closeClips();
+                openDoc(path);
+              }}
+              onDeletedFile={(path) => {
+                bumpLibraryVersion();
+                if (path && path === docPath) openShelf();
+              }}
+              onLibraryChange={bumpLibraryVersion}
+              onClose={closeClips}
+              onUnauthorized={handleUnauthorized}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       ) : null}
       {settingsPanel}
+      {reauthOverlay}
     </>
   );
 }

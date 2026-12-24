@@ -8,10 +8,10 @@ function isHiddenName(name: string): boolean {
   return name.startsWith('.');
 }
 
-export async function listTree(bucket: R2Bucket, prefix: string): Promise<TreeResponse> {
+export async function listTree(bucket: R2Bucket, prefix: string, startCursor?: string): Promise<TreeResponse> {
   const folders = new Map<string, TreeFolder>();
   const files = new Map<string, TreeFile>();
-  let cursor: string | undefined;
+  let cursor: string | undefined = startCursor || undefined;
   let truncated = false;
 
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -43,7 +43,10 @@ export async function listTree(bucket: R2Bucket, prefix: string): Promise<TreeRe
     }
 
     truncated = result.truncated;
-    if (!result.truncated) break;
+    if (!result.truncated) {
+      cursor = undefined;
+      break;
+    }
     if (!result.cursor) break;
     cursor = result.cursor;
   }
@@ -55,5 +58,11 @@ export async function listTree(bucket: R2Bucket, prefix: string): Promise<TreeRe
     (a, b) => naturalCompare(a.name, b.name) || naturalCompare(a.path, b.path),
   );
 
-  return { prefix, folders: sortedFolders, files: sortedFiles, truncated };
+  return {
+    prefix,
+    folders: sortedFolders,
+    files: sortedFiles,
+    truncated,
+    ...(truncated && cursor ? { nextCursor: cursor } : {}),
+  };
 }

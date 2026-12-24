@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/client/App';
+import { LoginView } from '../src/client/components/LoginView';
 import { TopBar } from '../src/client/components/TopBar';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -116,5 +117,39 @@ describe('App offline boot guard', () => {
 
     expect(host.textContent).toContain('书架');
     expect(host.querySelector('input[type="password"]')).toBeNull();
+  });
+});
+
+describe('LoginView polish', () => {
+  it('trims leading/trailing whitespace on username and sets mobile-friendly attributes', async () => {
+    const onLogin = vi.fn(async () => undefined);
+    const host = mount(
+      createElement(LoginView, {
+        theme: 'light',
+        onToggleTheme: vi.fn(),
+        onLogin,
+        modal: true,
+        notice: '登录会话已过期',
+      }),
+    );
+
+    expect(host.querySelector('.login-modal-backdrop')).not.toBeNull();
+    expect(host.querySelector('.login-notice')?.textContent).toContain('登录会话已过期');
+    const userInput = host.querySelector<HTMLInputElement>('#username')!;
+    const passInput = host.querySelector<HTMLInputElement>('#password')!;
+    expect(userInput.getAttribute('autocapitalize')).toBe('none');
+    expect(userInput.getAttribute('autocorrect')).toBe('off');
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(userInput, '  owner  ');
+      userInput.dispatchEvent(new Event('input', { bubbles: true }));
+      setter.call(passInput, 'secret-pass');
+      passInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(onLogin).toHaveBeenCalledWith('owner', 'secret-pass');
   });
 });

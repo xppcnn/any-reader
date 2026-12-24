@@ -13,13 +13,14 @@ import {
   LoaderCircle,
   RefreshCw,
   Scissors,
+  Search,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detectClipSourceKind, extractFirstUrlFromText, normalizeClipUrl } from '../../shared/clips';
-import type { ClipRecord, ClipTranslationState } from '../../shared/clips';
+import type { ClipProgressState, ClipRecord, ClipTranslationState } from '../../shared/clips';
 import {
   isActiveTranslationJobStatus,
   MAX_TRANSLATE_ITEM_CHARS,
@@ -34,7 +35,8 @@ import {
   archiveClipImages,
   createClip,
   deleteClip,
-  fetchClips,
+  fetchClipsPage,
+  refetchClip,
   retryClip,
   saveClipContent,
 } from '../clipApi';
@@ -47,6 +49,8 @@ const LABELS: Record<ClipRecord['status'], string> = {
   partial: '有提示',
   failed: '未自动保存',
 };
+
+type ClipFilterKind = 'all' | 'web' | 'wechat' | 'x' | 'failed';
 
 function safeHostname(raw: string): string {
   try {
@@ -62,6 +66,17 @@ function formatClipDate(timestamp: number): string {
   } catch {
     return '';
   }
+}
+
+function progressBadgeInfo(
+  filePath: string,
+  progress: ClipProgressState | null | undefined,
+): { text: string; tone: 'unread' | 'reading' | 'done' } | null {
+  if (!filePath) return null;
+  const fraction = progress?.fraction ?? 0;
+  if (fraction >= 0.98) return { text: '已读完', tone: 'done' };
+  if (fraction > 0) return { text: `已读 ${Math.max(1, Math.round(fraction * 100))}%`, tone: 'reading' };
+  return { text: '未读', tone: 'unread' };
 }
 
 function translationBadgeInfo(
@@ -103,6 +118,7 @@ export function ClipPanel({
   aiEnabled = false,
   onOpenFile,
   onDeletedFile,
+  onLibraryChange,
   onClose,
   onUnauthorized,
 }: {
@@ -110,36 +126,90 @@ export function ClipPanel({
   aiEnabled?: boolean;
   onOpenFile: (path: string) => void;
   onDeletedFile?: (filePath: string) => void;
+  onLibraryChange?: () => void;
   onClose: () => void;
   onUnauthorized: () => void;
 }) {
   const [clips, setClips] = useState<ClipRecord[]>([]);
+  const [counts, setCounts] = useState<{ active: number; archived: number } | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [url, setUrl] = useState(urls[0] ?? '');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [manualFor, setManualFor] = useState<string | null>(null);
+  const [manualTitle, setManualTitle] = useState('');
   const [manual, setManual] = useState('');
   const [savingManual, setSavingManual] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterKind, setFilterKind] = useState<ClipFilterKind>('all');
   const [copiedBookmarklet, setCopiedBookmarklet] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [translatingId, setTranslatingId] = useState<string | null>(null);
+  const readyPathsRef = useRef<Set<string>>(new Set());
 
-  const load = useCallback(
-    (includeArchived = showArchived) => {
-      return fetchClips(includeArchived)
-        .then(setClips)
-        .catch((error: unknown) => {
-          if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
-          else setFeedback({ text: error instanceof Error ? error.message : '加载失败', tone: 'error' });
-        });
+  const handleActionError = useCallback(
+    (error: unknown, fallback: string) => {
+      if (error instanceof ApiRequestError && error.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setFeedback({ text: error instanceof Error && error.message ? error.message : fallback, tone: 'error' });
     },
-    [onUnauthorized, showArchived],
+    [onUnauthorized],
   );
 
+  const load = useCallback(
+    (includeArchived = showArchived, options: { silent?: boolean } = {}) => {
+      if (!options.silent) setRefreshing(true);
+      return fetchClipsPage({ archived: includeArchived ? 'archived' : 'active' })
+        .then((res) => {
+          setClips(res.clips);
+          if (res.counts) setCounts(res.counts);
+          setHasMore(Boolean(res.hasMore));
+          // Detect newly-ready clip files so bookshelf / sidebar tree stay in sync.
+          const prevReady = readyPathsRef.current;
+          let newlyReady = false;
+          for (const clip of res.clips) {
+            if (clip.filePath && !prevReady.has(clip.filePath)) {
+              if (prevReady.size > 0) newlyReady = true;
+              prevReady.add(clip.filePath);
+            }
+          }
+          if (newlyReady) onLibraryChange?.();
+        })
+        .catch((error: unknown) => handleActionError(error, '加载失败'))
+        .finally(() => {
+          setLoading(false);
+          setRefreshing(false);
+        });
+    },
+    [handleActionError, onLibraryChange, showArchived],
+  );
+
+  const loadMore = useCallback(() => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    fetchClipsPage({ archived: showArchived ? 'archived' : 'active', offset: clips.length })
+      .then((res) => {
+        setClips((prev) => {
+          const seen = new Set(prev.map((x) => x.id));
+          return [...prev, ...res.clips.filter((x) => !seen.has(x.id))];
+        });
+        if (res.counts) setCounts(res.counts);
+        setHasMore(Boolean(res.hasMore));
+      })
+      .catch((error: unknown) => handleActionError(error, '加载更多失败'))
+      .finally(() => setLoadingMore(false));
+  }, [clips.length, handleActionError, hasMore, loadingMore, showArchived]);
+
   useEffect(() => {
-    void load(showArchived);
+    setLoading(true);
+    void load(showArchived, { silent: true });
   }, [load, showArchived]);
 
   useEffect(() => {
@@ -157,9 +227,8 @@ export function ClipPanel({
       isActiveTranslationJobStatus(x.translation?.jobStatus),
   );
 
-  // Visibility-aware 4s polling while any clip or background translation job is running.
+  // Refresh on tab focus even when idle, and poll every 4s while any clip or background translation job is running.
   useEffect(() => {
-    if (!hasActiveWork) return;
     let stopped = false;
     let timerId: number | null = null;
 
@@ -171,12 +240,12 @@ export function ClipPanel({
     };
 
     const schedule = () => {
-      if (stopped) return;
+      if (stopped || !hasActiveWork) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       clearTimer();
       timerId = window.setTimeout(() => {
         timerId = null;
-        void load(showArchived).finally(() => {
+        void load(showArchived, { silent: true }).finally(() => {
           if (!stopped) schedule();
         });
       }, 4000);
@@ -188,7 +257,7 @@ export function ClipPanel({
         clearTimer();
       } else {
         clearTimer();
-        void load(showArchived).finally(() => {
+        void load(showArchived, { silent: true }).finally(() => {
           if (!stopped) schedule();
         });
       }
@@ -197,7 +266,7 @@ export function ClipPanel({
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibility);
     }
-    schedule();
+    if (hasActiveWork) schedule();
 
     return () => {
       stopped = true;
@@ -219,19 +288,24 @@ export function ClipPanel({
     setFeedback(null);
     try {
       const { clip, created } = await createClip(clean);
+      setShowArchived(false);
       setClips((prev) => [clip, ...prev.filter((x) => x.id !== clip.id)]);
+      if (created) {
+        setCounts((prev) => (prev ? { ...prev, active: prev.active + 1 } : prev));
+      }
       setUrl('');
-      setFeedback({
-        text: created ? `已收藏 ${safeHostname(clip.sourceUrl)}，后台处理中` : '这篇已经收藏过，已为你打开记录',
-        tone: 'info',
-      });
-      if (clip.filePath) onOpenFile(clip.filePath);
+      if (created) {
+        setFeedback({ text: `已收藏 ${safeHostname(clip.sourceUrl)}，后台处理中`, tone: 'info' });
+      } else if (clip.filePath) {
+        setFeedback({ text: '这篇已经收藏过，已为你打开记录', tone: 'info' });
+        onOpenFile(clip.filePath);
+      } else if (clip.status === 'failed') {
+        setFeedback({ text: '这篇之前抓取失败，可点击「重试自动抓取」或「补录正文」', tone: 'info' });
+      } else {
+        setFeedback({ text: '这篇已在队列中，正在后台抓取', tone: 'info' });
+      }
     } catch (error) {
-      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
-      setFeedback({
-        text: error instanceof Error ? error.message : '收藏失败，内容尚未提交',
-        tone: 'error',
-      });
+      handleActionError(error, '收藏失败，内容尚未提交');
     } finally {
       setBusy(false);
     }
@@ -272,13 +346,15 @@ export function ClipPanel({
     if (!manual.trim() || savingManual) return;
     setSavingManual(true);
     try {
-      const saved = await saveClipContent(clipId, manual);
+      const saved = await saveClipContent(clipId, manual, manualTitle.trim() || undefined);
       setClips((prev) => prev.map((x) => (x.id === saved.id ? saved : x)));
       setManualFor(null);
+      setManualTitle('');
       setManual('');
+      onLibraryChange?.();
       setFeedback({ text: '正文已保存，现在可以打开阅读', tone: 'info' });
-    } catch {
-      setFeedback({ text: '正文保存失败，请重试', tone: 'error' });
+    } catch (error) {
+      handleActionError(error, '正文保存失败，请重试');
     } finally {
       setSavingManual(false);
     }
@@ -291,22 +367,28 @@ export function ClipPanel({
     try {
       await deleteClip(clip.id);
       setClips((prev) => prev.filter((x) => x.id !== clip.id));
+      setCounts((prev) =>
+        prev
+          ? {
+              active: clip.archivedAt === null ? Math.max(0, prev.active - 1) : prev.active,
+              archived: clip.archivedAt !== null ? Math.max(0, prev.archived - 1) : prev.archived,
+            }
+          : prev,
+      );
       setConfirmDeleteId(null);
       if (manualFor === clip.id) {
         setManualFor(null);
+        setManualTitle('');
         setManual('');
       }
       if (clip.filePath) onDeletedFile?.(clip.filePath);
+      onLibraryChange?.();
       setFeedback({
         text: clip.filePath ? '已删除收藏及对应 R2 文件' : '已删除收藏记录',
         tone: 'info',
       });
     } catch (error) {
-      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
-      setFeedback({
-        text: error instanceof Error ? error.message : '删除失败，请重试',
-        tone: 'error',
-      });
+      handleActionError(error, '删除失败，请重试');
     } finally {
       setDeletingId(null);
     }
@@ -360,7 +442,7 @@ export function ClipPanel({
       });
 
       if (res.alreadyCached) {
-        await load(showArchived);
+        await load(showArchived, { silent: true });
         setFeedback({ text: '这篇文档已全部译完，打开即可秒看双语', tone: 'info' });
         return;
       }
@@ -394,11 +476,7 @@ export function ClipPanel({
         });
       }
     } catch (error) {
-      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
-      setFeedback({
-        text: error instanceof Error ? error.message : '启动后台翻译失败，请重试',
-        tone: 'error',
-      });
+      handleActionError(error, '启动后台翻译失败，请重试');
     } finally {
       setTranslatingId(null);
     }
@@ -411,23 +489,34 @@ export function ClipPanel({
     setFeedback(null);
     try {
       await cancelBackgroundTranslation(jobId);
-      await load(showArchived);
+      await load(showArchived, { silent: true });
       setFeedback({ text: '已取消后台翻译，已译段落保留', tone: 'info' });
     } catch (error) {
-      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
-      setFeedback({
-        text: error instanceof Error ? error.message : '取消后台翻译失败',
-        tone: 'error',
-      });
+      handleActionError(error, '取消后台翻译失败');
     } finally {
       setTranslatingId(null);
     }
   };
 
   const normalizedInput = url ? normalizeClipUrl(url) : null;
-  const activeCount = clips.filter((x) => x.archivedAt === null).length;
-  const archivedCount = clips.length - activeCount;
-  const visible = clips.filter((x) => (showArchived ? x.archivedAt !== null : x.archivedAt === null));
+  const activeCount = counts ? counts.active : clips.filter((x) => x.archivedAt === null).length;
+  const archivedCount = counts ? counts.archived : clips.filter((x) => x.archivedAt !== null).length;
+
+  const visible = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return clips.filter((x) => {
+      if (showArchived ? x.archivedAt === null : x.archivedAt !== null) return false;
+      if (filterKind === 'failed' && x.status !== 'failed') return false;
+      if (filterKind !== 'all' && filterKind !== 'failed' && detectClipSourceKind(x.sourceUrl) !== filterKind) {
+        return false;
+      }
+      if (q) {
+        const hay = `${x.title} ${x.sourceUrl} ${safeHostname(x.sourceUrl)}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [clips, filterKind, searchQuery, showArchived]);
 
   return (
     <div className="clip-backdrop" onClick={onClose}>
@@ -445,9 +534,21 @@ export function ClipPanel({
             </span>
             <h2>稍后阅读</h2>
           </div>
-          <button type="button" className="icon-btn clip-close" onClick={onClose} aria-label="关闭">
-            <X size={18} aria-hidden="true" />
-          </button>
+          <div className="clip-head-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void load(showArchived)}
+              disabled={refreshing}
+              aria-label="刷新列表"
+              title="刷新列表"
+            >
+              <RefreshCw size={15} className={refreshing ? 'clip-spin' : undefined} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-btn clip-close" onClick={onClose} aria-label="关闭">
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         <div className="clip-body">
@@ -590,16 +691,74 @@ export function ClipPanel({
               </div>
             </div>
 
-            {visible.length === 0 ? (
+            <div className="clip-toolbar">
+              <div className="clip-search-wrap">
+                <Search size={13} className="clip-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  className="clip-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索标题或域名…"
+                  aria-label="搜索收藏记录"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    className="clip-search-clear"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="清空搜索"
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+              <div className="clip-kind-chips" role="group" aria-label="来源筛选">
+                {(
+                  [
+                    ['all', '全部'],
+                    ['web', '网页'],
+                    ['wechat', '公众号'],
+                    ['x', 'X'],
+                    ['failed', '失败'],
+                  ] as Array<[ClipFilterKind, string]>
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`clip-kind-chip${filterKind === key ? ' is-active' : ''}`}
+                    aria-pressed={filterKind === key}
+                    onClick={() => setFilterKind(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="clip-skeleton-list" aria-busy="true" aria-label="正在加载收藏记录">
+                <div className="clip-skeleton-card" />
+                <div className="clip-skeleton-card" />
+              </div>
+            ) : visible.length === 0 ? (
               <div className="clip-empty">
                 <span className="clip-empty-icon" aria-hidden="true">
                   <Scissors size={20} />
                 </span>
-                <p className="clip-empty-title">{showArchived ? '还没有已归档的文章' : '还没有收藏记录'}</p>
+                <p className="clip-empty-title">
+                  {searchQuery || filterKind !== 'all'
+                    ? '没有匹配的收藏记录'
+                    : showArchived
+                      ? '还没有已归档的文章'
+                      : '还没有收藏记录'}
+                </p>
                 <p className="clip-empty-sub">
-                  {showArchived
-                    ? '读完的文章点「归档」后会收纳到这里。'
-                    : '粘贴链接、通过安卓分享菜单或 Mac 跳转书签即可收藏。'}
+                  {searchQuery || filterKind !== 'all'
+                    ? '可以切换来源筛选或清空搜索关键词。'
+                    : showArchived
+                      ? '读完的文章点「归档」后会收纳到这里。'
+                      : '粘贴链接、通过安卓分享菜单或 Mac 跳转书签即可收藏。'}
                 </p>
               </div>
             ) : (
@@ -614,6 +773,7 @@ export function ClipPanel({
                     clip.status === 'failed' ||
                     Boolean(clip.error) ||
                     (Boolean(clip.filePath) && hasFailedOrPendingImg && !clipBusy);
+                  const canRefetch = Boolean(clip.filePath) && !clipBusy;
                   const canArchiveImages =
                     Boolean(clip.filePath) && !hasFailedOrPendingImg && linkedImgCount > 0 && !clipBusy;
                   const sourceKind = detectClipSourceKind(clip.sourceUrl);
@@ -621,11 +781,13 @@ export function ClipPanel({
                   const isManualOpen = manualFor === clip.id;
                   const tr = clip.translation;
                   const trBadge = translationBadgeInfo(tr);
+                  const progressBadge = progressBadgeInfo(clip.filePath, clip.progress);
                   const trActive = isActiveTranslationJobStatus(tr?.jobStatus);
                   const trBusy = translatingId === clip.id;
                   const canTranslate = aiEnabled && Boolean(clip.filePath) && !clipBusy;
                   const isConfirmDelete = confirmDeleteId === clip.id;
                   const isDeleting = deletingId === clip.id;
+                  const unsavedImages = clip.images.filter((img) => img.status !== 'saved');
 
                   return (
                     <article key={clip.id} className="clip-card">
@@ -648,6 +810,9 @@ export function ClipPanel({
                           <time className="clip-date">{formatClipDate(clip.createdAt)}</time>
                         </div>
                         <div className="clip-card-badges">
+                          {progressBadge ? (
+                            <span className={`clip-progress-badge is-${progressBadge.tone}`}>{progressBadge.text}</span>
+                          ) : null}
                           {trBadge ? (
                             <span className={`clip-tr-badge is-${trBadge.tone}`} title={trBadge.title}>
                               {trBadge.tone === 'running' ? (
@@ -692,6 +857,25 @@ export function ClipPanel({
                           {warning}
                         </p>
                       ))}
+
+                      {unsavedImages.length > 0 && hasFailedOrPendingImg ? (
+                        <details className="clip-images-detail">
+                          <summary>配图详情（{unsavedImages.length} 张未转存）</summary>
+                          <ul>
+                            {unsavedImages.map((img) => (
+                              <li key={img.ref}>
+                                <span className={`clip-img-state is-${img.status}`}>
+                                  {img.status === 'failed' ? '失败' : img.status === 'pending' ? '待转存' : '外链'}
+                                </span>
+                                <a href={img.source} target="_blank" rel="noopener noreferrer">
+                                  {img.ref}
+                                </a>
+                                {img.error ? <span className="clip-img-err">{img.error}</span> : null}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      ) : null}
 
                       <div className="clip-card-actions">
                         {clip.filePath ? (
@@ -747,12 +931,30 @@ export function ClipPanel({
                             className="btn-ghost clip-btn"
                             onClick={() =>
                               void retryClip(clip.id)
-                                .then(() => load(showArchived))
-                                .catch(() => setFeedback({ text: '重试提交失败', tone: 'error' }))
+                                .then(() => load(showArchived, { silent: true }))
+                                .catch((err: unknown) => handleActionError(err, '重试提交失败'))
                             }
                           >
                             <RefreshCw size={14} aria-hidden="true" />
                             {clip.filePath ? '补齐配图' : '重试自动抓取'}
+                          </button>
+                        ) : null}
+
+                        {canRefetch ? (
+                          <button
+                            type="button"
+                            className="btn-ghost clip-btn"
+                            onClick={() =>
+                              void refetchClip(clip.id)
+                                .then((updated) => {
+                                  setClips((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+                                  setFeedback({ text: '已提交重新抓取正文', tone: 'info' });
+                                })
+                                .catch((err: unknown) => handleActionError(err, '重新抓取提交失败'))
+                            }
+                          >
+                            <RefreshCw size={14} aria-hidden="true" />
+                            重新抓取
                           </button>
                         ) : null}
 
@@ -766,12 +968,7 @@ export function ClipPanel({
                                   setClips((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
                                   setFeedback({ text: `已提交转存 ${linkedImgCount} 张配图到 R2`, tone: 'info' });
                                 })
-                                .catch((err: unknown) =>
-                                  setFeedback({
-                                    text: err instanceof Error ? err.message : '转存配图提交失败',
-                                    tone: 'error',
-                                  }),
-                                )
+                                .catch((err: unknown) => handleActionError(err, '转存配图提交失败'))
                             }
                           >
                             <ImageDown size={14} aria-hidden="true" />
@@ -784,8 +981,15 @@ export function ClipPanel({
                           className={`btn-ghost clip-btn${isManualOpen ? ' is-active' : ''}`}
                           aria-expanded={isManualOpen}
                           onClick={() => {
-                            setManualFor(isManualOpen ? null : clip.id);
-                            setManual('');
+                            if (isManualOpen) {
+                              setManualFor(null);
+                              setManualTitle('');
+                              setManual('');
+                            } else {
+                              setManualFor(clip.id);
+                              setManualTitle(clip.title !== safeHostname(clip.sourceUrl) ? clip.title : '');
+                              setManual('');
+                            }
                           }}
                         >
                           <FilePenLine size={14} aria-hidden="true" />
@@ -798,8 +1002,8 @@ export function ClipPanel({
                             className="btn-ghost clip-btn clip-btn-muted"
                             onClick={() =>
                               void archiveClip(clip.id, clip.archivedAt === null)
-                                .then(() => load(showArchived))
-                                .catch(() => setFeedback({ text: '归档失败', tone: 'error' }))
+                                .then(() => load(showArchived, { silent: true }))
+                                .catch((err: unknown) => handleActionError(err, '归档失败'))
                             }
                           >
                             {clip.archivedAt === null ? (
@@ -850,6 +1054,14 @@ export function ClipPanel({
 
                       {isManualOpen ? (
                         <div className="clip-manual">
+                          <input
+                            type="text"
+                            className="clip-manual-title"
+                            aria-label="文章标题（选填）"
+                            value={manualTitle}
+                            onChange={(e) => setManualTitle(e.target.value)}
+                            placeholder="文章标题（选填，留空保持当前标题）"
+                          />
                           <textarea
                             className="clip-textarea"
                             aria-label="手动补录 Markdown 或正文"
@@ -871,6 +1083,7 @@ export function ClipPanel({
                               className="btn-ghost clip-btn"
                               onClick={() => {
                                 setManualFor(null);
+                                setManualTitle('');
                                 setManual('');
                               }}
                               disabled={savingManual}
@@ -891,6 +1104,16 @@ export function ClipPanel({
                     </article>
                   );
                 })}
+                {hasMore ? (
+                  <button
+                    type="button"
+                    className="btn-ghost clip-load-more"
+                    disabled={loadingMore}
+                    onClick={loadMore}
+                  >
+                    {loadingMore ? '正在加载更多…' : '加载更多收藏'}
+                  </button>
+                ) : null}
               </div>
             )}
           </section>

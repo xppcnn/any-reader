@@ -16,6 +16,7 @@ export interface TreeResponse {
   folders: TreeFolder[];
   files: TreeFile[];
   truncated: boolean;
+  nextCursor?: string;
 }
 
 export interface MeResponse {

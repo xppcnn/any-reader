@@ -351,7 +351,7 @@ async function fetchVxTweet(screenName: string, statusId: string): Promise<{ ok:
     } catch {
       // non-JSON 403 (e.g. Cloudflare WAF) -> retry via fallback
     }
-    return { ok: false, permanent: false, message: `FxTwitter 返回 ${res.status}` };
+    return { ok: false, permanent: false, message: `VxTwitter 返回 ${res.status}` };
   }
   if (!res.ok) return { ok: false, permanent: false, message: `VxTwitter 返回 ${res.status}` };
   try {

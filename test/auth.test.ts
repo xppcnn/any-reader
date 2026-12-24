@@ -170,6 +170,33 @@ describe('GET /api/auth/me', () => {
     );
     await expect(res.json()).resolves.toMatchObject({ authenticated: false });
   });
+
+  it('renews session cookie via sliding window when less than half TTL remains', async () => {
+    const config = readAuthConfig(BASE_ENV);
+    if (!config) throw new Error('config missing');
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Remaining < 3.5 days (e.g. 1 day left) -> should issue a fresh Set-Cookie on /api/auth/me and /api/tree
+    const agingToken = await signSession(nowSec + 60 * 60 * 24, config);
+    const resMe = await app.request(
+      'http://localhost/api/auth/me',
+      { headers: { Cookie: `${COOKIE_NAME}=${agingToken}` } },
+      BASE_ENV,
+    );
+    expect(resMe.status).toBe(200);
+    const renewedCookie = resMe.headers.get('set-cookie') ?? '';
+    expect(renewedCookie).toContain(`${COOKIE_NAME}=v1.`);
+    expect(renewedCookie).toContain('Max-Age=604800');
+
+    // Fresh token (6 days left) -> should NOT needlessly re-issue Set-Cookie
+    const freshToken = await signSession(nowSec + 60 * 60 * 24 * 6, config);
+    const resFresh = await app.request(
+      'http://localhost/api/auth/me',
+      { headers: { Cookie: `${COOKIE_NAME}=${freshToken}` } },
+      BASE_ENV,
+    );
+    expect(resFresh.status).toBe(200);
+    expect(resFresh.headers.get('set-cookie')).toBeNull();
+  });
 });
 
 describe('POST /api/auth/logout', () => {

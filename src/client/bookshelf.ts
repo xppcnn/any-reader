@@ -1,4 +1,5 @@
-import type { TreeResponse } from '../shared/types';
+import type { ProgressEntry, TreeResponse } from '../shared/types';
+import { isProgressStarted } from './progress';
 
 export interface ShelfBook {
   kind: 'folder' | 'file';
@@ -85,5 +86,19 @@ export function bookCrumb(docPath: string | null): { bookName: string | null; fi
   const parts = docPath.split('/');
   const fileName = parts.at(-1) ?? '';
   return { bookName: parts.length > 1 ? (parts[0] ?? null) : null, fileName };
+}
+
+/** Returns up to `limit` most recently read started docs, ignoring hidden segments. */
+export function selectRecentDocs(entries: ProgressEntry[], limit = 4): ProgressEntry[] {
+  const seen = new Set<string>();
+  const started = entries.filter((entry) => {
+    if (!isProgressStarted(entry)) return false;
+    if (entry.path.split('/').some((seg) => seg.startsWith('.'))) return false;
+    if (seen.has(entry.path)) return false;
+    seen.add(entry.path);
+    return true;
+  });
+  started.sort((a, b) => b.updatedAt - a.updatedAt);
+  return started.slice(0, limit);
 }
 
