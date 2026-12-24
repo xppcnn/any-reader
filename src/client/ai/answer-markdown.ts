@@ -1,64 +1,59 @@
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+import DOMPurify from 'dompurify';
+import MarkdownIt from 'markdown-it';
+import { escapeHtmlText as escapeHtml, hasLanguage, highlightCode } from '../viewers/highlight';
+import { applyCjkEmphasisPlugin, applyMathPlugin } from '../viewers/md-plugins';
 
-function inlineMarkdown(line: string): string {
-  let html = escapeHtml(line);
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  return html;
-}
+const SAFE_LINK_RE = /^(https?:|mailto:)/i;
 
-/** Minimal safe Markdown renderer for streamed AI answers (paragraphs, lists, code fences, bold, inline code). */
-export function renderAnswerHtml(markdown: string): string {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const out: string[] = [];
-  let paragraph: string[] = [];
-  let list: string[] = [];
+const answerMd = new MarkdownIt({
+  html: false,
+  linkify: true,
+  breaks: true,
+  typographer: false,
+});
 
-  const flushParagraph = () => {
-    if (paragraph.length === 0) return;
-    out.push(`<p>${paragraph.map(inlineMarkdown).join('<br />')}</p>`);
-    paragraph = [];
-  };
-  const flushList = () => {
-    if (list.length === 0) return;
-    out.push(`<ul>${list.map((item) => `<li>${inlineMarkdown(item)}</li>`).join('')}</ul>`);
-    list = [];
-  };
+answerMd.validateLink = (url: string) => SAFE_LINK_RE.test(url.trim());
+applyCjkEmphasisPlugin(answerMd);
+applyMathPlugin(answerMd, { allowLatexDelims: true });
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    if (line.trim().startsWith('```')) {
-      flushParagraph();
-      flushList();
-      const code: string[] = [];
-      index += 1;
-      while (index < lines.length && !(lines[index] ?? '').trim().startsWith('```')) {
-        code.push(lines[index] ?? '');
-        index += 1;
-      }
-      out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
-      continue;
-    }
-    if (!line.trim()) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-    const listItem = bullet?.[1] ?? numbered?.[1];
-    if (listItem !== undefined) {
-      flushParagraph();
-      list.push(listItem);
-      continue;
-    }
-    flushList();
-    paragraph.push(line);
+answerMd.renderer.rules.fence = (tokens, idx) => {
+  const token = tokens[idx];
+  if (!token) return '';
+  const info = token.info ? token.info.trim() : '';
+  const language = (info.split(/\s+/)[0] ?? '').toLowerCase();
+  const content = token.content.replace(/\n$/, '');
+  const highlighted = hasLanguage(language) ? highlightCode(content, language) : null;
+  if (highlighted !== null) {
+    const safeLang = escapeHtml(language);
+    return `<pre><code class="hljs language-${safeLang}">${highlighted}</code></pre>\n`;
   }
-  flushParagraph();
-  flushList();
-  return out.join('');
+  return `<pre><code>${escapeHtml(content)}</code></pre>\n`;
+};
+
+const defaultLinkOpen =
+  answerMd.renderer.rules.link_open ??
+  ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+answerMd.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  if (token) {
+    token.attrSet('target', '_blank');
+    token.attrSet('rel', 'noopener noreferrer');
+  }
+  return defaultLinkOpen(tokens, idx, options, env, self);
+};
+
+answerMd.renderer.rules.table_open = () => '<div class="ask-table-wrap"><table>\n';
+answerMd.renderer.rules.table_close = () => '</table></div>\n';
+
+const SANITIZE_OPTIONS = {
+  USE_PROFILES: { html: true, mathMl: true },
+  ADD_ATTR: ['target', 'rel'],
+};
+
+/** Full safe GFM + KaTeX + highlight.js Markdown renderer for streamed AI answers. */
+export function renderAnswerHtml(markdown: string): string {
+  if (!markdown) return '';
+  const rawHtml = answerMd.render(markdown);
+  return DOMPurify.sanitize(rawHtml, SANITIZE_OPTIONS) as string;
 }

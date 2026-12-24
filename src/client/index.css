@@ -3619,16 +3619,121 @@ mark.reader-highlight.is-flash {
 .ask-answer p {
   margin: 0 0 8px;
 }
-.ask-answer p:last-child {
+.ask-answer p:last-child,
+.ask-answer ul:last-child,
+.ask-answer ol:last-child,
+.ask-answer pre:last-child,
+.ask-answer blockquote:last-child,
+.ask-answer .ask-table-wrap:last-child {
   margin-bottom: 0;
+}
+.ask-answer h1,
+.ask-answer h2,
+.ask-answer h3,
+.ask-answer h4,
+.ask-answer h5,
+.ask-answer h6 {
+  margin: 12px 0 6px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-text);
+}
+.ask-answer h1:first-child,
+.ask-answer h2:first-child,
+.ask-answer h3:first-child,
+.ask-answer h4:first-child {
+  margin-top: 0;
+}
+.ask-answer h1 {
+  font-size: 16.5px;
+}
+.ask-answer h2 {
+  font-size: 15.5px;
+}
+.ask-answer h3 {
+  font-size: 14.5px;
+}
+.ask-answer h4,
+.ask-answer h5,
+.ask-answer h6 {
+  font-size: 14px;
 }
 .ask-answer ul,
 .ask-answer ol {
   margin: 0 0 8px;
-  padding-left: 1.3em;
+  padding-left: 1.35em;
+}
+.ask-answer ul {
+  list-style: disc;
+}
+.ask-answer ol {
+  list-style: decimal;
+}
+.ask-answer ul ul,
+.ask-answer ol ol,
+.ask-answer ul ol,
+.ask-answer ol ul {
+  margin: 3px 0;
 }
 .ask-answer li {
   margin: 2px 0;
+}
+.ask-answer li > p {
+  margin: 0 0 4px;
+}
+.ask-answer li > p:last-child {
+  margin-bottom: 0;
+}
+.ask-answer blockquote {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-inset);
+  border-radius: 0 6px 6px 0;
+  color: var(--color-text-secondary);
+}
+.ask-answer hr {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  margin: 10px 0;
+}
+.ask-table-wrap {
+  margin: 0 0 8px;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.ask-answer table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ask-answer th,
+.ask-answer td {
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+.ask-answer th:last-child,
+.ask-answer td:last-child {
+  border-right: 0;
+}
+.ask-answer tr:last-child td {
+  border-bottom: 0;
+}
+.ask-answer th {
+  background: var(--color-inset);
+  font-weight: 600;
+}
+.ask-answer .math-block {
+  margin: 8px 0;
+  overflow-x: auto;
+}
+.ask-answer .katex {
+  font-size: 1em;
 }
 .ask-answer code {
   font: 500 0.86em/1.5 var(--font-mono);

@@ -5,13 +5,57 @@ import { collectSiblingContext, contextForFreeAsk, contextFromTextSelection, pre
 import { shouldDismissSheet } from '../src/client/components/AskPanel';
 
 describe('renderAnswerHtml', () => {
-  it('renders paragraphs, lists, code fences, bold and inline code safely', () => {
-    const html = renderAnswerHtml('第一段 **重点** 和 `code`\n\n- 条目一\n- 条目二\n\n```js\nconst a = 1 < 2;\n```\n\n[链接](https://example.com)');
-    expect(html).toContain('<p>第一段 <strong>重点</strong> 和 <code>code</code></p>');
-    expect(html).toContain('<ul><li>条目一</li><li>条目二</li></ul>');
-    expect(html).toContain('<pre><code>const a = 1 &lt; 2;</code></pre>');
-    expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">链接</a>');
-    expect(renderAnswerHtml('<script>alert(1)</script>')).toBe('<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>');
+  it('renders headings, tables, blockquotes, lists, CJK emphasis, highlighted code, math, and safe links', () => {
+    const sample = [
+      '## 核心结论',
+      '',
+      '第一段 **重点。**继续与 *斜体*、~~删除~~ 以及 `a**b**`',
+      '',
+      '> 一句引用说明',
+      '',
+      '1. 第一步',
+      '2. 第二步',
+      '   - 子条目',
+      '',
+      '| 方案 | 成本 |',
+      '| --- | --- |',
+      '| Queue | 免费 |',
+      '',
+      '---',
+      '',
+      '行内公式 $E=mc^2$ 与 LaTeX 写法 \\(a^2+b^2=c^2\\)',
+      '',
+      '\\[',
+      '\\sum_{i=1}^{n} i',
+      '\\]',
+      '',
+      '```js',
+      'const a = 1 < 2;',
+      '```',
+      '',
+      '[安全链接](https://example.com) 与 [危险链接](javascript:alert(1))',
+    ].join('\n');
+
+    const html = renderAnswerHtml(sample);
+    expect(html).toContain('<h2>核心结论</h2>');
+    expect(html).toContain('<strong>重点。</strong>继续');
+    expect(html).toContain('<em>斜体</em>');
+    expect(html).toContain('<s>删除</s>');
+    expect(html).toContain('<code>a**b**</code>');
+    expect(html).toContain('<blockquote>');
+    expect(html).toContain('<ol>');
+    expect(html).toContain('<ul>');
+    expect(html).toContain('<div class="ask-table-wrap"><table>');
+    expect(html).toContain('<th>方案</th>');
+    expect(html).toContain('<hr>');
+    expect(html).toContain('class="katex"');
+    expect(html).toContain('class="math-block"');
+    expect(html).toContain('class="hljs language-js"');
+    expect(html).toContain('&lt;');
+    expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">安全链接</a>');
+    expect(html).not.toContain('href="javascript:');
+    expect(html).toContain('[危险链接](javascript:alert(1))');
+    expect(renderAnswerHtml('<script>alert(1)</script>').trim()).toBe('<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>');
   });
 });
 

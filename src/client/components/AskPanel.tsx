@@ -1,4 +1,5 @@
 import { ArrowUp, Bookmark, Copy, History, Sparkles, Square, Trash2, X } from 'lucide-react';
+import 'katex/dist/katex.min.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import type { AnnotationQAEntry, QaHistoryEntry } from '../../shared/types';
