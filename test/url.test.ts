@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildReaderUrl, parseReaderLocation } from '../src/client/url';
+import {
+  buildClipsViewUrl,
+  buildReaderUrl,
+  parseClipNavState,
+  parseReaderLocation,
+} from '../src/client/url';
 
 describe('parseReaderLocation', () => {
   it('reads a valid file parameter and hash', () => {
@@ -37,6 +42,34 @@ describe('buildReaderUrl', () => {
     expect(parseReaderLocation(`?${path?.slice(2)}`, `#${hash ?? ''}`)).toEqual({
       file: 'docs/图 1 (100%).md',
       hash: '章节',
+    });
+  });
+
+  it('builds and parses clip library view URLs and reader clipTag context (including CI/CD slashes)', () => {
+    const libUrl = buildClipsViewUrl({ tags: ['AI', 'CI/CD'] });
+    expect(libUrl).toBe('/?view=clips&tag=AI&tag=CI%2FCD');
+    expect(parseClipNavState(libUrl.slice(1))).toEqual({
+      shelfView: 'clips',
+      libraryTags: ['AI', 'CI/CD'],
+      libraryUntagged: false,
+      readerClipTag: null,
+      readerClipUntagged: false,
+      readerClipArchived: false,
+    });
+
+    const untaggedUrl = buildClipsViewUrl({ untagged: true });
+    expect(parseClipNavState(untaggedUrl.slice(1))).toMatchObject({
+      shelfView: 'clips',
+      libraryTags: [],
+      libraryUntagged: true,
+    });
+
+    const readerUrl = buildReaderUrl('剪藏/a.md', undefined, { tag: 'CI/CD', archived: true });
+    expect(readerUrl).toBe('/?file=%E5%89%AA%E8%97%8F%2Fa.md&clipTag=CI%2FCD&clipArchived=1');
+    expect(parseClipNavState(readerUrl.slice(1))).toMatchObject({
+      readerClipTag: 'CI/CD',
+      readerClipUntagged: false,
+      readerClipArchived: true,
     });
   });
 });

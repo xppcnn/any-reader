@@ -37,7 +37,14 @@ import { SidebarTree } from './components/SidebarTree';
 import { TopBar, type FontSize } from './components/TopBar';
 import type { ReadingWidth, ThemePreference } from './components/SettingsPanel';
 import { TocPanel } from './components/TocPanel';
-import { buildReaderUrl, parseReaderLocation } from './url';
+import {
+  buildClipsViewUrl,
+  buildReaderUrl,
+  parseClipNavState,
+  parseReaderLocation,
+  type ReaderClipContext,
+  type ShelfView,
+} from './url';
 import type { MdTranslationHandle } from './viewers/MdViewer';
 import type { TranslationStats } from './translation/controller';
 import {
@@ -60,6 +67,7 @@ const PlainTextViewer = lazy(() => import('./viewers/PlainTextViewer').then((m) 
 const ImageViewer = lazy(() => import('./viewers/ImageViewer').then((m) => ({ default: m.ImageViewer })));
 const AskPanel = lazy(() => import('./components/AskPanel').then((m) => ({ default: m.AskPanel })));
 const ClipPanel = lazy(() => import('./components/ClipPanel').then((m) => ({ default: m.ClipPanel })));
+const ClipsLibraryView = lazy(() => import('./components/ClipsLibraryView').then((m) => ({ default: m.ClipsLibraryView })));
 const AnnotationsPanel = lazy(() => import('./components/AnnotationsPanel').then((m) => ({ default: m.AnnotationsPanel })));
 const GlobalAnnotationsView = lazy(() =>
   import('./components/GlobalAnnotationsView').then((m) => ({ default: m.GlobalAnnotationsView })),
@@ -124,6 +132,7 @@ function readInitialReadingWidth(): ReadingWidth {
 
 export default function App() {
   const initial = useMemo(() => parseReaderLocation(window.location.search, window.location.hash), []);
+  const initialClipNav = useMemo(() => parseClipNavState(window.location.search), []);
   const [auth, setAuth] = useState<AuthState>('loading');
   const [themePref, setThemePref] = useState<ThemePreference>(readInitialThemePref);
   const [systemDark, setSystemDark] = useState<boolean>(systemPrefersDark);
@@ -149,11 +158,21 @@ export default function App() {
   const [aiEnabled, setAiEnabled] = useState(false);
   const [askTarget, setAskTarget] = useState<AskTarget | null>(null);
   const [askSession, setAskSession] = useState(0);
-  const [shelfAnnotations, setShelfAnnotations] = useState(false);
   const [sharedClipUrls, setSharedClipUrls] = useState<string[]>(() =>
     extractSharedUrls(new URLSearchParams(window.location.search)),
   );
-  const [clipsOpen, setClipsOpen] = useState(() => sharedClipUrls.length > 0);
+  const [shelfView, setShelfView] = useState<ShelfView>(() =>
+    !initial.file && sharedClipUrls.length > 0 ? 'clips' : initialClipNav.shelfView,
+  );
+  const [clipLibTags, setClipLibTags] = useState<string[]>(initialClipNav.libraryTags);
+  const [clipLibUntagged, setClipLibUntagged] = useState<boolean>(initialClipNav.libraryUntagged);
+  const [readerClipContext, setReaderClipContext] = useState<ReaderClipContext>(() => ({
+    tag: initialClipNav.readerClipTag,
+    untagged: initialClipNav.readerClipUntagged || undefined,
+    archived: initialClipNav.readerClipArchived || undefined,
+  }));
+  const [clipSiblings, setClipSiblings] = useState<SiblingDoc[] | null>(null);
+  const [clipsOpen, setClipsOpen] = useState(() => Boolean(initial.file && sharedClipUrls.length > 0));
   const [reauthOpen, setReauthOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; left: number } | null>(null);
@@ -298,10 +317,19 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const next = parseReaderLocation(window.location.search, window.location.hash);
+      const nextClip = parseClipNavState(window.location.search);
       setDocPath(next.file);
       setDocHash(next.hash);
       setSuppressRestore(false);
       setDocState(next.file ? { status: 'loading' } : { status: 'idle' });
+      setShelfView(nextClip.shelfView);
+      setClipLibTags(nextClip.libraryTags);
+      setClipLibUntagged(nextClip.libraryUntagged);
+      setReaderClipContext({
+        tag: nextClip.readerClipTag,
+        untagged: nextClip.readerClipUntagged || undefined,
+        archived: nextClip.readerClipArchived || undefined,
+      });
       setTrBarOpen(false);
       setTrMode('original');
       setTrStats(EMPTY_TRANSLATION_STATS);
@@ -368,36 +396,105 @@ export default function App() {
     };
   }, [auth, docPath, reloadToken, handleUnauthorized]);
 
-  const openDoc = useCallback((path: string, hash?: string, options?: { suppressRestore?: boolean }) => {
-    if (!isValidKey(path)) return;
-    setDocPath(path);
-    setDocHash(hash ?? null);
-    setSuppressRestore(Boolean(options?.suppressRestore));
-    setDocState({ status: 'loading' });
-    if (viewerKindFor(path) !== 'markdown') {
+  const openDoc = useCallback(
+    (path: string, hash?: string, options?: { suppressRestore?: boolean; clipContext?: ReaderClipContext }) => {
+      if (!isValidKey(path)) return;
+      const isClip = path.startsWith('剪藏/');
+      const nextClipCtx = isClip ? options?.clipContext ?? readerClipContext : {};
+      setDocPath(path);
+      setDocHash(hash ?? null);
+      setSuppressRestore(Boolean(options?.suppressRestore));
+      setDocState({ status: 'loading' });
+      if (isClip) {
+        setReaderClipContext(nextClipCtx);
+      } else {
+        setReaderClipContext({});
+        setClipSiblings(null);
+      }
+      if (viewerKindFor(path) !== 'markdown') {
+        setTrBarOpen(false);
+        setTrMode('original');
+      }
+      setTrStats(EMPTY_TRANSLATION_STATS);
+      trHandleRef.current = null;
+      setDrawer(null);
+      setSettingsOpen(false);
+      window.history.pushState({}, '', buildReaderUrl(path, hash, isClip ? nextClipCtx : undefined));
+    },
+    [readerClipContext],
+  );
+
+  const openShelfView = useCallback(
+    (view: ShelfView, options?: { tags?: string[]; untagged?: boolean }) => {
+      setDocPath(null);
+      setDocHash(null);
+      setSuppressRestore(false);
+      setDocState({ status: 'idle' });
+      setReaderClipContext({});
+      setClipSiblings(null);
+      setShelfView(view);
+      if (view === 'clips' && options) {
+        setClipLibTags(options.tags ?? []);
+        setClipLibUntagged(Boolean(options.untagged));
+      }
+      if (view !== 'clips') setSharedClipUrls([]);
       setTrBarOpen(false);
       setTrMode('original');
-    }
-    setTrStats(EMPTY_TRANSLATION_STATS);
-    trHandleRef.current = null;
-    setDrawer(null);
-    setSettingsOpen(false);
-    window.history.pushState({}, '', buildReaderUrl(path, hash));
-  }, []);
+      setTrStats(EMPTY_TRANSLATION_STATS);
+      trHandleRef.current = null;
+      setDrawer(null);
+      setSettingsOpen(false);
+      setClipsOpen(false);
+      const nextUrl =
+        view === 'clips'
+          ? buildClipsViewUrl(options ?? { tags: clipLibTags, untagged: clipLibUntagged })
+          : view === 'annotations'
+            ? '/?view=annotations'
+            : '/';
+      window.history.pushState({}, '', nextUrl);
+    },
+    [clipLibTags, clipLibUntagged],
+  );
 
-  const openShelf = useCallback(() => {
-    setDocPath(null);
-    setDocHash(null);
-    setSuppressRestore(false);
-    setDocState({ status: 'idle' });
-    setTrBarOpen(false);
-    setTrMode('original');
-    setTrStats(EMPTY_TRANSLATION_STATS);
-    trHandleRef.current = null;
-    setDrawer(null);
-    setSettingsOpen(false);
-    window.history.pushState({}, '', '/');
-  }, []);
+  const openShelf = useCallback(() => openShelfView('books'), [openShelfView]);
+
+  const openClipsLibrary = useCallback(
+    (tag?: string | null) => {
+      openShelfView('clips', tag ? { tags: [tag], untagged: false } : { tags: [], untagged: false });
+    },
+    [openShelfView],
+  );
+
+  const openClipsLibraryRoot = useCallback(() => openClipsLibrary(null), [openClipsLibrary]);
+
+  const openFileFromShelf = useCallback(
+    (path: string) => openDoc(path, undefined, { clipContext: {} }),
+    [openDoc],
+  );
+
+  const handleChangeReaderClipContext = useCallback(
+    (next: ReaderClipContext) => {
+      setReaderClipContext(next);
+      if (docPath && docPath.startsWith('剪藏/')) {
+        window.history.replaceState({}, '', buildReaderUrl(docPath, docHash ?? undefined, next));
+      }
+    },
+    [docHash, docPath],
+  );
+
+  const handleClipLibFilterChange = useCallback(
+    (next: { tags: string[]; untagged: boolean }) => {
+      setClipLibTags(next.tags);
+      setClipLibUntagged(next.untagged);
+      if (!docPath && shelfView === 'clips') {
+        const nextUrl = buildClipsViewUrl(next);
+        if (window.location.pathname + window.location.search !== nextUrl) {
+          window.history.replaceState({}, '', nextUrl);
+        }
+      }
+    },
+    [docPath, shelfView],
+  );
 
   const notify = useCallback((message: string) => setToast(message), []);
 
@@ -473,10 +570,12 @@ export default function App() {
     setDocPath(null);
     setDocHash(null);
     setDocState({ status: 'idle' });
+    setReaderClipContext({});
+    setClipSiblings(null);
     setDrawer(null);
     setSettingsOpen(false);
     setTocOpen(window.innerWidth >= 1280);
-    setShelfAnnotations(false);
+    setShelfView('books');
     window.history.replaceState({}, '', '/');
   };
 
@@ -700,8 +799,8 @@ export default function App() {
   const handleOpenGlobalAnnotation = useCallback(
     (annotation: Annotation) => {
       pendingJumpRef.current = annotation;
-      setShelfAnnotations(false);
-      openDoc(annotation.docPath, undefined, { suppressRestore: true });
+      setShelfView('books');
+      openDoc(annotation.docPath, undefined, { suppressRestore: true, clipContext: {} });
     },
     [openDoc],
   );
@@ -785,6 +884,10 @@ export default function App() {
       setSiblings({ prev: null, next: null });
       return;
     }
+    if (docPath.startsWith('剪藏/')) {
+      setSiblings(clipSiblings ? findSiblingDocs(docPath, clipSiblings) : { prev: null, next: null });
+      return;
+    }
     const prefix = parentPrefixOf(docPath);
     if (!prefix) {
       setSiblings({ prev: null, next: null });
@@ -809,7 +912,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [auth, docPath]);
+  }, [auth, clipSiblings, docPath]);
 
   useEffect(() => {
     if (auth !== 'authenticated' || !docPath) return;
@@ -988,18 +1091,38 @@ export default function App() {
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenShelf={openShelf}
               onOpenBook={openBookDefault}
-              shelfAnnotations={shelfAnnotations}
-              onToggleShelfAnnotations={() => setShelfAnnotations((value) => !value)}
-              onOpenClips={() => setClipsOpen(true)}
+              shelfView={shelfView}
+              onChangeShelfView={(view) => openShelfView(view)}
             />
             <div className="shelf-scroll">
-              {shelfAnnotations ? (
-                <Suspense fallback={<div className="doc-state">正在加载摘录…</div>}>
-                  <GlobalAnnotationsView onOpenAnnotation={handleOpenGlobalAnnotation} onUnauthorized={handleUnauthorized} />
-                </Suspense>
+              {shelfView === 'annotations' ? (
+                <ChunkErrorBoundary>
+                  <Suspense fallback={<div className="doc-state">正在加载摘录…</div>}>
+                    <GlobalAnnotationsView onOpenAnnotation={handleOpenGlobalAnnotation} onUnauthorized={handleUnauthorized} />
+                  </Suspense>
+                </ChunkErrorBoundary>
+              ) : shelfView === 'clips' ? (
+                <ChunkErrorBoundary>
+                  <Suspense fallback={<div className="doc-state">正在加载剪藏库…</div>}>
+                    <ClipsLibraryView
+                      urls={sharedClipUrls}
+                      aiEnabled={aiEnabled}
+                      initialTags={clipLibTags}
+                      initialUntagged={clipLibUntagged}
+                      onFilterChange={handleClipLibFilterChange}
+                      onOpenFile={(path, clipContext) => {
+                        setSharedClipUrls([]);
+                        openDoc(path, undefined, { clipContext });
+                      }}
+                      onLibraryChange={bumpLibraryVersion}
+                      onUnauthorized={handleUnauthorized}
+                    />
+                  </Suspense>
+                </ChunkErrorBoundary>
               ) : (
                 <Bookshelf
-                  onOpenFile={openDoc}
+                  onOpenFile={openFileFromShelf}
+                  onOpenClipsLibrary={openClipsLibraryRoot}
                   onUnauthorized={handleUnauthorized}
                   refreshToken={libraryVersion}
                 />
@@ -1190,6 +1313,9 @@ export default function App() {
               onDeleteFile={handleDeleteSidebarFile}
               onUnauthorized={handleUnauthorized}
               refreshToken={libraryVersion}
+              clipContext={readerClipContext}
+              onChangeClipContext={handleChangeReaderClipContext}
+              onClipSiblingsChange={setClipSiblings}
             />
           </div>
           <div className="sidebar-note">
@@ -1211,6 +1337,8 @@ export default function App() {
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenShelf={openShelf}
             onOpenBook={openBookDefault}
+            onOpenClipsLibrary={openClipsLibrary}
+            activeClipTag={readerClipContext.tag ?? null}
             onOpenClips={() => setClipsOpen(true)}
             askOpen={Boolean(askTarget)}
             onOpenAsk={aiEnabled ? handleToggleDesktopAsk : undefined}
@@ -1419,6 +1547,9 @@ export default function App() {
                     onDeleteFile={handleDeleteSidebarFile}
                     onUnauthorized={handleUnauthorized}
                     refreshToken={libraryVersion}
+                    clipContext={readerClipContext}
+                    onChangeClipContext={handleChangeReaderClipContext}
+                    onClipSiblingsChange={setClipSiblings}
                   />
                 </div>
               ) : (
@@ -1450,9 +1581,13 @@ export default function App() {
             <ClipPanel
               urls={sharedClipUrls}
               aiEnabled={aiEnabled}
-              onOpenFile={(path) => {
+              onOpenFile={(path, clipContext) => {
                 closeClips();
-                openDoc(path);
+                openDoc(path, undefined, { clipContext });
+              }}
+              onOpenLibrary={() => {
+                closeClips();
+                openClipsLibrary(null);
               }}
               onDeletedFile={(path) => {
                 bumpLibraryVersion();

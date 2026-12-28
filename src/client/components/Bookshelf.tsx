@@ -1,7 +1,8 @@
-import { BookOpen, ChevronRight, Clock, FileText, Library, Search, Trash2, Upload } from 'lucide-react';
+import { BookOpen, ChevronRight, Clock, FileText, Library, Scissors, Search, Trash2, Upload } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ProgressEntry, TreeResponse } from '../../shared/types';
 import { ApiRequestError, deleteFile as deleteFileApi, deleteFolder as deleteFolderApi, fetchAllProgress, fetchTree } from '../api';
+import { fetchClipsPage } from '../clipApi';
 import {
   bookCrumb,
   buildShelfBooks,
@@ -27,6 +28,7 @@ const UploadDialog = lazy(() => import('./UploadDialog').then((m) => ({ default:
 
 export interface BookshelfProps {
   onOpenFile: (path: string) => void;
+  onOpenClipsLibrary?: () => void;
   onUnauthorized: () => void;
   refreshToken?: number;
 }
@@ -50,11 +52,13 @@ function countLabel(count: FolderCount | undefined): string {
   return formatFolderCountLabel(count);
 }
 
-export function Bookshelf({ onOpenFile, onUnauthorized, refreshToken = 0 }: BookshelfProps) {
+export function Bookshelf({ onOpenFile, onOpenClipsLibrary, onUnauthorized, refreshToken = 0 }: BookshelfProps) {
   const [state, setState] = useState<ShelfState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
   const [counts, setCounts] = useState<Record<string, FolderCount>>({});
+  const [clipStats, setClipStats] = useState<{ active: number; archived: number; tagCount: number } | null>(null);
   const [entries, setEntries] = useState<ProgressEntry[]>([]);
+  const hasClipsLibrary = Boolean(onOpenClipsLibrary);
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -111,9 +115,29 @@ export function Bookshelf({ onOpenFile, onUnauthorized, refreshToken = 0 }: Book
   }, [reloadToken, refreshToken, onUnauthorized]);
 
   useEffect(() => {
+    if (!hasClipsLibrary) return;
+    let cancelled = false;
+    fetchClipsPage({ limit: 1 })
+      .then((res) => {
+        if (cancelled) return;
+        setClipStats({
+          active: res.counts?.active ?? res.clips.length,
+          archived: res.counts?.archived ?? 0,
+          tagCount: res.tags?.length ?? 0,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setClipStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasClipsLibrary, reloadToken, refreshToken]);
+
+  useEffect(() => {
     if (state.status !== 'ready') return;
     let cancelled = false;
-    const list = state.tree.folders;
+    const list = hasClipsLibrary ? state.tree.folders.filter((f) => f.path !== '剪藏/') : state.tree.folders;
     if (list.length === 0) {
       setCounts({});
       return;
@@ -146,7 +170,7 @@ export function Bookshelf({ onOpenFile, onUnauthorized, refreshToken = 0 }: Book
     return () => {
       cancelled = true;
     };
-  }, [state, onUnauthorized]);
+  }, [hasClipsLibrary, state, onUnauthorized]);
 
   const openBook = useCallback(
     async (book: ShelfBook) => {
@@ -207,7 +231,21 @@ export function Bookshelf({ onOpenFile, onUnauthorized, refreshToken = 0 }: Book
     [deletingPath, onUnauthorized],
   );
 
-  const allBooks = useMemo(() => (state.status === 'ready' ? buildShelfBooks(state.tree) : []), [state]);
+  const allBooks = useMemo(() => {
+    if (state.status !== 'ready') return [];
+    const base = buildShelfBooks(state.tree);
+    if (!hasClipsLibrary) return base;
+    const existingClips = base.find((b) => b.kind === 'folder' && b.path === '剪藏/');
+    const hasD1Clips = Boolean(clipStats && clipStats.active + clipStats.archived > 0);
+    if (!existingClips && !hasD1Clips) return base;
+    const clipsCard: ShelfBook = {
+      kind: 'folder',
+      name: '剪藏',
+      title: '剪藏库',
+      path: '剪藏/',
+    };
+    return [clipsCard, ...base.filter((b) => !(b.kind === 'folder' && b.path === '剪藏/'))];
+  }, [clipStats, hasClipsLibrary, state]);
   const existingFolders = useMemo(
     () => (state.status === 'ready' ? state.tree.folders.map((f) => f.name) : []),
     [state],
@@ -218,7 +256,12 @@ export function Bookshelf({ onOpenFile, onUnauthorized, refreshToken = 0 }: Book
   const visibleBooks = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const filtered = needle
-      ? allBooks.filter((book) => book.title.toLowerCase().includes(needle) || book.name.toLowerCase().includes(needle))
+      ? allBooks.filter(
+          (book) =>
+            book.title.toLowerCase().includes(needle) ||
+            book.name.toLowerCase().includes(needle) ||
+            (book.path === '剪藏/' && '剪藏库'.includes(needle)),
+        )
       : allBooks;
     if (sortBy === 'name') return filtered;
     const lastReadOf = (book: ShelfBook): number => {
@@ -362,20 +405,23 @@ export function Bookshelf({ onOpenFile, onUnauthorized, refreshToken = 0 }: Book
             ) : (
               <div className="book-grid">
                 {visibleBooks.map((book) => {
+                  const isClipsBook = book.kind === 'folder' && book.path === '剪藏/' && Boolean(onOpenClipsLibrary);
                   const busy = opening === book.path || deletingPath === book.path;
                   const confirming = confirmDeletePath === book.path;
                   return (
-                    <div key={book.path} className="book-card-wrap">
+                    <div key={book.path} className={`book-card-wrap${isClipsBook ? ' is-clips-entry' : ''}`}>
                       <button
                         type="button"
                         className="book-card"
-                        onClick={() => void openBook(book)}
+                        onClick={() => (isClipsBook ? onOpenClipsLibrary?.() : void openBook(book))}
                         disabled={busy}
                         aria-busy={busy || undefined}
                       >
                         <span className="book-top">
                           <span className="book-ico">
-                            {book.kind === 'folder' ? (
+                            {isClipsBook ? (
+                              <Scissors size={22} aria-hidden="true" />
+                            ) : book.kind === 'folder' ? (
                               <BookOpen size={22} aria-hidden="true" />
                             ) : (
                               <FileText size={22} aria-hidden="true" />
@@ -386,31 +432,35 @@ export function Bookshelf({ onOpenFile, onUnauthorized, refreshToken = 0 }: Book
                           </span>
                         </span>
                         <span className="book-info">
-                          <span className="book-name">{book.title}</span>
+                          <span className="book-name">{isClipsBook ? '剪藏库' : book.title}</span>
                           <span className="book-meta">
-                            <FileText size={13} aria-hidden="true" />
-                            {book.kind === 'folder'
-                              ? (() => {
-                                  const summary = counts[book.path];
-                                  const files = summary && typeof summary === 'object' ? summary.files : 0;
-                                  const hasSubfolders = Boolean(summary && typeof summary === 'object' && summary.folders > 0);
-                                  return (
-                                    folderMetaLabel(
-                                      folderProgress(entries, book.path, 0, now),
-                                      files,
-                                      now,
-                                      hasSubfolders,
-                                    ) ?? countLabel(summary)
-                                  );
-                                })()
-                              : singleMetaLabel(
-                                  entries.find((entry) => entry.path === book.path),
-                                  typeof book.size === 'number' ? formatFileSize(book.size) : '—',
-                                )}
+                            {isClipsBook ? <Scissors size={13} aria-hidden="true" /> : <FileText size={13} aria-hidden="true" />}
+                            {isClipsBook
+                              ? clipStats
+                                ? `${clipStats.active} 篇待读 · ${clipStats.tagCount} 个标签`
+                                : countLabel(counts[book.path])
+                              : book.kind === 'folder'
+                                ? (() => {
+                                    const summary = counts[book.path];
+                                    const files = summary && typeof summary === 'object' ? summary.files : 0;
+                                    const hasSubfolders = Boolean(summary && typeof summary === 'object' && summary.folders > 0);
+                                    return (
+                                      folderMetaLabel(
+                                        folderProgress(entries, book.path, 0, now),
+                                        files,
+                                        now,
+                                        hasSubfolders,
+                                      ) ?? countLabel(summary)
+                                    );
+                                  })()
+                                : singleMetaLabel(
+                                    entries.find((entry) => entry.path === book.path),
+                                    typeof book.size === 'number' ? formatFileSize(book.size) : '—',
+                                  )}
                           </span>
                         </span>
                       </button>
-                      {confirming ? (
+                      {isClipsBook ? null : confirming ? (
                         <button
                           type="button"
                           className="book-delete-confirm"

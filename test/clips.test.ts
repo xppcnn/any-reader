@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { applyImageDefinitions, detectClipSourceKind, extractFirstUrlFromText, extractSharedUrls, imageWarning, normalizeClipUrl, prepareImageRefs, safeClipTitle } from '../src/shared/clips';
+import { applyImageDefinitions, detectClipSourceKind, extractFirstUrlFromText, extractSharedUrls, imageWarning, normalizeClipTag, normalizeClipTagList, normalizeClipUrl, prepareImageRefs, safeClipTitle } from '../src/shared/clips';
 import { extractArticle } from '../src/worker/clips/extract';
 import { saveClipImages } from '../src/worker/clips/images';
 import { allowedHosts, assertPublicHostname, checkedTarget, isPrivateOrReservedIp, parseClipPolicy, PermanentClipError } from '../src/worker/clips/policy';
@@ -86,6 +86,20 @@ describe('clip URLs', () => {
     expect(safeClipTitle('../a/b:c*?')).toBe('.. a b c');
     expect(safeClipTitle('')).toBe('未命名剪藏');
     expect(safeClipTitle('a'.repeat(100))).toHaveLength(64);
+  });
+
+  it('normalizes clip tags, preserves tech slashes, reuses existing casing, and caps at 5', () => {
+    expect(normalizeClipTag('  ##AI  ')).toBe('AI');
+    expect(normalizeClipTag('CI/CD')).toBe('CI/CD');
+    expect(normalizeClipTag('  系统   架构  ')).toBe('系统 架构');
+    expect(normalizeClipTag('')).toBeNull();
+    expect(normalizeClipTag('###')).toBeNull();
+    expect(normalizeClipTag('a\nb')).toBeNull();
+    expect(normalizeClipTag('a'.repeat(25))).toBeNull();
+
+    expect(
+      normalizeClipTagList(['  ai ', '前端', '#AI', 'CI/CD', '产品', '架构', '第六个被截断'], ['AI', '后端']),
+    ).toEqual(['AI', '前端', 'CI/CD', '产品', '架构']);
   });
 });
 

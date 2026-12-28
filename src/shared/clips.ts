@@ -2,6 +2,16 @@ import type { TranslationJobStatus } from './translation';
 
 export type ClipStatus = 'queued' | 'processing' | 'ready' | 'partial' | 'failed';
 export type ClipSourceKind = 'x' | 'wechat' | 'web';
+export type ClipTagSource = 'user' | 'ai';
+export type ClipReadFilter = 'unread' | 'reading' | 'done';
+
+export const MAX_CLIP_TAGS = 5;
+export const MAX_CLIP_TAG_LENGTH = 24;
+
+export interface ClipTagSummary {
+  name: string;
+  count: number;
+}
 
 export interface ClipImage {
   source: string;
@@ -40,11 +50,13 @@ export interface ClipRecord {
   archivedAt: number | null;
   translation?: ClipTranslationState | null;
   progress?: ClipProgressState | null;
+  tags?: string[];
 }
 
 export interface ClipsResponse {
   clips: ClipRecord[];
-  counts?: { active: number; archived: number };
+  counts?: { active: number; archived: number; untagged?: number; untaggedReady?: number };
+  tags?: ClipTagSummary[];
   hasMore?: boolean;
 }
 
@@ -225,4 +237,44 @@ export function safeClipTitle(title: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 64) || '未命名剪藏';
+}
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+/** Normalizes a single clip tag: strips leading #, collapses spaces, rejects control chars or >24 chars. */
+export function normalizeClipTag(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  if (CONTROL_CHARS_RE.test(raw)) return null;
+  const cleaned = raw
+    .trim()
+    .replace(/^#+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length > MAX_CLIP_TAG_LENGTH) return null;
+  return cleaned;
+}
+
+/** Normalizes a list of clip tags with case-insensitive dedup, preferring existing tag casing, capped at MAX_CLIP_TAGS. */
+export function normalizeClipTagList(raw: unknown, existingTags: string[] = [], limit = MAX_CLIP_TAGS): string[] {
+  if (!Array.isArray(raw)) return [];
+  const canonicalByLower = new Map<string, string>();
+  for (const tag of existingTags) {
+    const clean = normalizeClipTag(tag);
+    if (clean && !canonicalByLower.has(clean.toLowerCase())) {
+      canonicalByLower.set(clean.toLowerCase(), clean);
+    }
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = normalizeClipTag(item);
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(canonicalByLower.get(lower) ?? clean);
+    if (out.length >= limit) break;
+  }
+  return out;
 }

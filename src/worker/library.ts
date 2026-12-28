@@ -51,6 +51,13 @@ export async function deleteLibraryFile(env: Env, key: string): Promise<{ ok: tr
         for (const assetKey of assetKeys) keysToDelete.add(assetKey);
       }
       if ((results ?? []).length > 0) {
+        for (const row of results ?? []) {
+          try {
+            await env.DB.prepare('DELETE FROM clip_tags WHERE clip_id = ?').bind(row.id).run();
+          } catch (error) {
+            if (!isNoSuchTableError(error)) throw error;
+          }
+        }
         await env.DB.prepare('DELETE FROM clips WHERE file_path = ?').bind(key).run();
       }
     } catch (error) {
@@ -96,6 +103,7 @@ export async function deleteLibraryFolder(
       "DELETE FROM qa_history WHERE doc_path LIKE ? ESCAPE '\\'",
       "DELETE FROM translations WHERE doc_path LIKE ? ESCAPE '\\'",
       "DELETE FROM translation_jobs WHERE doc_path LIKE ? ESCAPE '\\'",
+      "DELETE FROM clip_tags WHERE clip_id IN (SELECT id FROM clips WHERE file_path LIKE ? ESCAPE '\\')",
       "DELETE FROM clips WHERE file_path LIKE ? ESCAPE '\\'",
     ];
     for (const sql of statements) {
