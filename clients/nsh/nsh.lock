@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "any-reader-nsh-native",
+      "version": "0.1.0",
+      "path": "ext/any-reader-nsh-native",
+      "module": "any-reader-nsh-native"
+    }
+  ]
+}

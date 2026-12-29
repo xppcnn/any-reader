@@ -1,0 +1,12 @@
+{
+  "name": "Any Reader",
+  "id": "com.anyreader.nsh",
+  "version": "0.1.0",
+  "build": 1,
+  "theme": "theme.json",
+  "dependencies": {
+    "any-reader-nsh-native": {
+      "path": "ext/any-reader-nsh-native"
+    }
+  }
+}
