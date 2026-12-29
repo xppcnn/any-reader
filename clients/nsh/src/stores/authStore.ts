@@ -15,10 +15,10 @@ import {
 } from "../services/http";
 import {
   loadServerUrl,
-  nshStorageSecretStore,
   saveServerUrl,
   type SecretStore,
 } from "../services/storage";
+import { resolveDefaultSecretStore } from "../services/nativeBridge";
 import { normalizeServerUrl } from "../utils/url";
 
 export type AuthPhase =
@@ -47,7 +47,7 @@ export const authError = signal<string | null>(null);
 export const authBusy = signal<boolean>(false);
 export const degradedMessage = signal<string | null>(null);
 
-const secretStore: SecretStore = nshStorageSecretStore;
+const secretStore: SecretStore = resolveDefaultSecretStore();
 
 type SessionEval =
   | { ok: true; session: AuthSession }

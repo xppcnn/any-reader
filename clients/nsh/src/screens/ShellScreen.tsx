@@ -1,7 +1,22 @@
 import { Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { AnnotationsDrawer } from "../components/AnnotationsDrawer";
+import { AskSheet } from "../components/AskSheet";
+import { SelectionToolbar } from "../components/SelectionToolbar";
 import { SettingsSheet } from "../components/SettingsSheet";
+import {
+  TranslationBar,
+  TranslationSegmentView,
+} from "../components/TranslationBar";
+import { UploadSheet } from "../components/UploadSheet";
+import {
+  docAnnotationsByAnchor,
+  pendingSelection,
+  resetAnnotationsState,
+} from "../stores/annotationsStore";
+import { openAskWithContext, resetAskState } from "../stores/askStore";
 import { authBusy, authSession, logout } from "../stores/authStore";
+import { resetClipsState } from "../stores/clipsStore";
 import { refreshLibrary, resetLibraryState } from "../stores/libraryStore";
 import {
   activeRoute,
@@ -10,8 +25,16 @@ import {
   type PrimaryTab,
 } from "../stores/navStore";
 import { resetReaderState } from "../stores/readerStore";
+import {
+  resetTranslationState,
+  translationMode,
+  translationsByHash,
+} from "../stores/translationStore";
+import { PdfNativeReader } from "../viewers/PdfNativeReader";
+import { AnnotationsScreen } from "./AnnotationsScreen";
 import { BookshelfScreen } from "./BookshelfScreen";
-import { ReaderScreen, type ReaderScreenProps } from "./ReaderScreen";
+import { ClipsLibraryScreen } from "./ClipsLibraryScreen";
+import { ReaderScreen } from "./ReaderScreen";
 
 const TABS: readonly { id: PrimaryTab; label: string; testID: string }[] = [
   { id: "bookshelf", label: "书架", testID: "tab-bookshelf" },
@@ -19,26 +42,21 @@ const TABS: readonly { id: PrimaryTab; label: string; testID: string }[] = [
   { id: "annotations", label: "摘录", testID: "tab-annotations" },
 ];
 
-export interface ShellScreenProps {
-  renderClipsScreen?: () => unknown;
-  renderAnnotationsScreen?: () => unknown;
-  renderUploadSheet?: () => unknown;
-  readerProps?: ReaderScreenProps;
-}
-
-export function ShellScreen(props: ShellScreenProps = {}) {
-  // Kick off initial library + progress load once shell mounts
+export function ShellScreen() {
   void refreshLibrary();
 
   const handleLogout = async () => {
     resetReaderState();
     resetLibraryState();
+    resetTranslationState();
+    resetAnnotationsState();
+    resetAskState();
+    resetClipsState();
     await logout();
   };
 
   return (
     <View testID="workspace-shell" class="flex-1 bg-background">
-      {/* Read-only scope notice (persists cleanly for read PAT sessions) */}
       {authSession()?.readOnly ? (
         <View
           testID="readonly-banner"
@@ -53,7 +71,6 @@ export function ShellScreen(props: ShellScreenProps = {}) {
         </View>
       ) : null}
 
-      {/* Top Navigation Bar (when not in full-screen Reader) */}
       {activeRoute() !== "reader" ? (
         <View
           testID="session-card"
@@ -117,36 +134,75 @@ export function ShellScreen(props: ShellScreenProps = {}) {
         </View>
       ) : null}
 
-      {/* Main Content */}
       <View class="flex-1">
         {activeRoute() === "reader" ? (
-          <ReaderScreen {...(props.readerProps ?? {})} />
+          <ReaderScreen
+            renderTranslationBar={() => <TranslationBar />}
+            renderTranslationSegment={(seg) => (
+              <TranslationSegmentView segment={seg} />
+            )}
+            shouldHideOriginal={(seg) =>
+              translationMode() === "translated" &&
+              Boolean(translationsByHash()[seg.hash])
+            }
+            annotationsByAnchor={() => docAnnotationsByAnchor()}
+            onTextSelection={(sel) => pendingSelection.set(sel)}
+            onAskImage={(assetKey, dataUri) =>
+              openAskWithContext({
+                targetType: "image",
+                assetKey,
+                imageKey: assetKey.startsWith("http") ? undefined : assetKey,
+                imageDataUrl: dataUri ?? undefined,
+              })
+            }
+            onAskMermaid={(source, hash) =>
+              openAskWithContext({
+                targetType: "mermaid",
+                assetKey: hash,
+                mermaidSource: source,
+              })
+            }
+            renderPdfViewer={() => (
+              <PdfNativeReader
+                onSelection={(sel) => pendingSelection.set(sel)}
+                onAskPdfPage={(pageNum, jpegDataUrl) =>
+                  openAskWithContext({
+                    targetType: "pdf_page",
+                    blockAnchor: `page-${pageNum}`,
+                    assetKey: `page-${pageNum}`,
+                    imageDataUrl: jpegDataUrl,
+                  })
+                }
+              />
+            )}
+            renderOverlays={() => (
+              <View>
+                <SelectionToolbar
+                  onAskSelection={(sel) =>
+                    openAskWithContext({
+                      targetType: "text",
+                      quote: sel.text,
+                      surroundingText: sel.fullText,
+                      blockAnchor: sel.blockAnchor,
+                      startOffset: sel.startOffset,
+                      endOffset: sel.endOffset,
+                    })
+                  }
+                />
+                <AnnotationsDrawer />
+                <AskSheet />
+              </View>
+            )}
+          />
         ) : activeRoute() === "clips" ? (
-          props.renderClipsScreen ? (
-            (props.renderClipsScreen() as any)
-          ) : (
-            <View class="flex-1 items-center justify-center p-8">
-              <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
-                剪藏库加载中…
-              </Text>
-            </View>
-          )
+          <ClipsLibraryScreen />
         ) : activeRoute() === "annotations" ? (
-          props.renderAnnotationsScreen ? (
-            (props.renderAnnotationsScreen() as any)
-          ) : (
-            <View class="flex-1 items-center justify-center p-8">
-              <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
-                摘录库加载中…
-              </Text>
-            </View>
-          )
+          <AnnotationsScreen />
         ) : (
           <BookshelfScreen />
         )}
       </View>
 
-      {/* Mobile Bottom TabBar (hidden inside Reader) */}
       {!isDesktop() && activeRoute() !== "reader" ? (
         <View
           testID="mobile-tabbar"
@@ -182,7 +238,7 @@ export function ShellScreen(props: ShellScreenProps = {}) {
       ) : null}
 
       <SettingsSheet />
-      {props.renderUploadSheet ? (props.renderUploadSheet() as any) : null}
+      <UploadSheet />
     </View>
   );
 }

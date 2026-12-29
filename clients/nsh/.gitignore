@@ -1,2 +1,5 @@
 .nsh/
 target/
+vendor/pdfium/*.dylib
+vendor/pdfium/*.so
+vendor/pdfium/*.dll

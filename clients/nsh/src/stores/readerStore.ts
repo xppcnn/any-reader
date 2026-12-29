@@ -10,7 +10,17 @@ import {
 import { loadPrivateImageUri } from "../services/imageLoader";
 import { parentPrefixOf } from "../utils/bookshelf";
 import { viewerKindFor, type ViewerKind } from "../utils/viewerKind";
+import {
+  loadDocAnnotations,
+  pendingSelection,
+  resetAnnotationsState,
+} from "./annotationsStore";
+import { loadDocQaHistory, resetAskState } from "./askStore";
 import { authSession } from "./authStore";
+import {
+  loadDocTranslations,
+  resetTranslationState,
+} from "./translationStore";
 import {
   expandAncestorsOf,
   loadTreePrefix,
@@ -162,10 +172,15 @@ export async function openDocument(
   docSavedProgress.set(null);
   docFromOfflineCache.set(false);
   docJumpTargetAnchor.set(options.targetAnchor ?? null);
+  pendingSelection.set(null);
+  resetTranslationState();
+  resetAskState();
 
   navigateToReader();
   expandAncestorsOf(path);
   void loadTreePrefix(parentPrefixOf(path));
+  void loadDocAnnotations(path);
+  void loadDocQaHistory(path);
 
   const kind = viewerKindFor(path);
   try {
@@ -202,7 +217,9 @@ export async function openDocument(
       if (controller.signal.aborted) return;
       docRawText.set(text);
       if (kind === "markdown") {
-        docParsedMd.set(parseMarkdown(text));
+        const parsed = parseMarkdown(text);
+        docParsedMd.set(parsed);
+        void loadDocTranslations(path, parsed.segments);
       }
     } else if (kind === "image") {
       const uri = await loadPrivateImageUri(
@@ -243,4 +260,7 @@ export function resetReaderState(): void {
   docSavedProgress.set(null);
   docError.set(null);
   docLoading.set(false);
+  resetTranslationState();
+  resetAnnotationsState();
+  resetAskState();
 }

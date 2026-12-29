@@ -1,7 +1,11 @@
-import { Scroll, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import { Button, Sheet } from "nsh/base";
-import { DeviceInfo } from "any-reader-nsh-native";
+import { DeviceInfo, KeychainStore } from "any-reader-nsh-native";
 import type { AnnotationColor } from "../../../../src/shared/types";
+import {
+  listOfflineDocs,
+  removeOfflineDoc,
+} from "../services/nativeBridge";
 import type {
   FontSizePreset,
   ReadingWidthPreset,
@@ -38,6 +42,15 @@ const COLOR_OPTIONS: readonly { value: AnnotationColor; label: string; dot: stri
 ];
 
 export function SettingsSheet() {
+  const cachedCount = signal<number>(listOfflineDocs().length);
+
+  const handleClearOffline = () => {
+    for (const doc of listOfflineDocs()) {
+      removeOfflineDoc(doc.path);
+    }
+    cachedCount.set(listOfflineDocs().length);
+  };
+
   return (
     <Sheet
       open={settingsOpen()}
@@ -213,6 +226,46 @@ export function SettingsSheet() {
               authSession()?.features.ai ? "已启用" : "未配置"
             }`}
           </Text>
+          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            {`系统钥匙串：${KeychainStore.available() ? "已就绪" : "使用本地存储"}`}
+          </Text>
+        </View>
+
+        <View
+          class="rounded-xl bg-muted border border-border p-3.5"
+          style={{ gap: 8 }}
+        >
+          <View class="flex-row items-center justify-between">
+            <Text
+              class="text-foreground"
+              style={{ fontSize: 13, fontWeight: 600 }}
+            >
+              本地离线缓存（SQLite）
+            </Text>
+            <Button
+              onPress={() => cachedCount.set(listOfflineDocs().length)}
+              class="px-2 py-0.5 rounded bg-card border border-border"
+            >
+              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                刷新
+              </Text>
+            </Button>
+          </View>
+          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            {`已缓存 ${cachedCount()} 篇文档，断网时自动切入离线阅读。`}
+          </Text>
+          {cachedCount() > 0 ? (
+            <Button
+              testID="btn-clear-offline"
+              onPress={handleClearOffline}
+              class="px-3 py-1.5 rounded-lg bg-card border border-border"
+              style={{ alignSelf: "flex-start" }}
+            >
+              <Text class="text-foreground" style={{ fontSize: 12 }}>
+                清空离线缓存
+              </Text>
+            </Button>
+          ) : null}
         </View>
 
         <Button

@@ -348,6 +348,18 @@ describe("M1 bookshelf & reader workflows", () => {
           status: 200,
           body: { entries: [], progress: null },
         }),
+        [`GET ${TEST_SERVER}/api/annotations*`]: () => ({
+          status: 200,
+          body: { annotations: [] },
+        }),
+        [`GET ${TEST_SERVER}/api/qa*`]: () => ({
+          status: 200,
+          body: { entries: [] },
+        }),
+        [`GET ${TEST_SERVER}/api/translations*`]: () => ({
+          status: 200,
+          body: { items: {}, promptVersion: 1, job: null },
+        }),
         [`GET ${TEST_SERVER}/api/file*`]: (req) => {
           if (req.url.includes("notes.txt")) {
             return {
@@ -387,5 +399,285 @@ describe("M1 bookshelf & reader workflows", () => {
     // Return to bookshelf
     await app.press("id:btn-reader-back");
     await app.waitFor("id:bookshelf-screen");
+  });
+});
+
+describe("M2 + M3 feature integration (bilingual, clips, annotations, AI SSE, upload, URL scheme)", () => {
+  test("bilingual toggle translates segments via /api/translations/batch and AI Ask streams SSE", async () => {
+    let batchCalled = false;
+    let qaSaved = false;
+
+    const app = await open("./App.tsx", {
+      width: 1120,
+      height: 780,
+      storage: {
+        [STORAGE_KEYS.serverUrl]: TEST_SERVER,
+        [STORAGE_KEYS.authToken]: FAKE_DEV_TOKEN,
+      },
+      network: {
+        [`GET ${TEST_SERVER}/api/auth/me`]: () => ({
+          status: 200,
+          body: {
+            authenticated: true,
+            username: "owner",
+            role: "owner",
+            authKind: "bearer",
+            scope: "full",
+            features: { ai: true, aiVision: true },
+          },
+        }),
+        [`GET ${TEST_SERVER}/api/tree*`]: () => ({
+          status: 200,
+          body: {
+            prefix: "",
+            folders: [],
+            files: [{ name: "raft.md", path: "raft.md", size: 220 }],
+            truncated: false,
+          },
+        }),
+        [`GET ${TEST_SERVER}/api/progress*`]: () => ({
+          status: 200,
+          body: { entries: [], progress: null },
+        }),
+        [`GET ${TEST_SERVER}/api/file*`]: () => ({
+          status: 200,
+          headers: { "content-type": "text/markdown; charset=utf-8" },
+          body: SAMPLE_MD,
+        }),
+        [`GET ${TEST_SERVER}/api/annotations*`]: () => ({
+          status: 200,
+          body: { annotations: [] },
+        }),
+        [`GET ${TEST_SERVER}/api/qa*`]: () => ({
+          status: 200,
+          body: { entries: [] },
+        }),
+        [`GET ${TEST_SERVER}/api/translations*`]: () => ({
+          status: 200,
+          body: { items: {}, promptVersion: 1, job: null },
+        }),
+        [`POST ${TEST_SERVER}/api/translations/batch`]: (req) => {
+          batchCalled = true;
+          const body = JSON.parse(req.body ?? "{}") as {
+            items: Array<{ hash: string; text: string }>;
+          };
+          const translations: Record<string, string> = {};
+          for (const item of body.items) {
+            translations[item.hash] = `【译】${item.text}`;
+          }
+          return {
+            status: 200,
+            body: { translations, failed: [], cached: [] },
+          };
+        },
+        [`POST ${TEST_SERVER}/api/ai/ask`]: () => ({
+          status: 200,
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+          body: [
+            'data: {"delta":"Raft 通过领导者选举"}\n\n',
+            'data: {"delta":"与日志复制保证一致性。"}\n\n',
+            'data: {"done":true}\n\n',
+          ].join(""),
+        }),
+        [`POST ${TEST_SERVER}/api/qa`]: (req) => {
+          qaSaved = true;
+          const body = JSON.parse(req.body ?? "{}") as {
+            question: string;
+            answer: string;
+          };
+          return {
+            status: 201,
+            body: {
+              entry: {
+                id: "qa-1",
+                docPath: "raft.md",
+                targetType: "text",
+                blockAnchor: "",
+                startOffset: 0,
+                endOffset: 0,
+                quote: "",
+                assetKey: "",
+                question: body.question,
+                answer: body.answer,
+                createdAt: Date.now(),
+              },
+            },
+          };
+        },
+      },
+    });
+
+    await app.waitFor("id:book-card-raft.md");
+    await app.press("id:book-card-raft.md");
+    await app.waitFor("id:translation-bar");
+
+    // Switch to bilingual mode -> triggers /api/translations/batch and displays translations
+    await app.press("id:tr-mode-bilingual");
+    await app.waitUntil(
+      () =>
+        batchCalled &&
+        app.texts().some((t) => t.includes("【译】Raft is a consensus algorithm")),
+    );
+
+    // Open AI Ask Sheet, send question, receive streamed SSE reply, and save Q&A
+    await app.press("id:btn-toggle-ask");
+    await app.waitFor("id:ask-input");
+    await app.type("id:ask-input", "Raft 的核心机制是什么？");
+    await app.press("id:btn-ask-send");
+
+    await app.waitFor("id:ask-answer-0");
+    await app.press("id:btn-save-qa-0");
+    await app.waitUntil(() => qaSaved);
+  });
+
+  test("clips library, annotations tab, native file upload, and anyreader:// URL scheme clipping work", async () => {
+    let uploadedPath: string | null = null;
+    let clippedUrls: string[] = [];
+
+    const app = await open("./App.tsx", {
+      width: 1120,
+      height: 780,
+      storage: {
+        [STORAGE_KEYS.serverUrl]: TEST_SERVER,
+        [STORAGE_KEYS.authToken]: FAKE_DEV_TOKEN,
+      },
+      network: {
+        [`GET ${TEST_SERVER}/api/auth/me`]: () => ({
+          status: 200,
+          body: {
+            authenticated: true,
+            username: "owner",
+            role: "owner",
+            authKind: "bearer",
+            scope: "full",
+            features: { ai: true, aiVision: true },
+          },
+        }),
+        [`GET ${TEST_SERVER}/api/tree*`]: () => ({
+          status: 200,
+          body: { prefix: "", folders: [], files: [], truncated: false },
+        }),
+        [`GET ${TEST_SERVER}/api/progress*`]: () => ({
+          status: 200,
+          body: { entries: [], progress: null },
+        }),
+        [`PUT ${TEST_SERVER}/api/upload*`]: (req) => {
+          uploadedPath = req.url;
+          return {
+            status: 200,
+            body: { ok: true, path: "notes/picked.md", size: 14 },
+          };
+        },
+        [`GET ${TEST_SERVER}/api/clips*`]: () => ({
+          status: 200,
+          body: {
+            clips: [
+              {
+                id: "clip-1",
+                sourceUrl: "https://example.com/article",
+                title: "Deep Dive into NSH",
+                status: "ready",
+                filePath: "剪藏/Deep Dive into NSH.md",
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                error: "",
+                warnings: [],
+                images: [],
+                archivedAt: null,
+                tags: ["Rust"],
+              },
+            ],
+            counts: { active: 1, archived: 0 },
+            tags: [{ name: "Rust", count: 1 }],
+          },
+        }),
+        [`POST ${TEST_SERVER}/api/clips`]: (req) => {
+          const body = JSON.parse(req.body ?? "{}") as { url: string };
+          clippedUrls.push(body.url);
+          return {
+            status: 201,
+            body: {
+              created: true,
+              clip: {
+                id: "clip-2",
+                sourceUrl: body.url,
+                title: body.url,
+                status: "queued",
+                filePath: "",
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                error: "",
+                warnings: [],
+                images: [],
+                archivedAt: null,
+                tags: [],
+              },
+            },
+          };
+        },
+        [`GET ${TEST_SERVER}/api/annotations*`]: () => ({
+          status: 200,
+          body: {
+            annotations: [
+              {
+                id: "ann-1",
+                docPath: "raft.md",
+                docKind: "markdown",
+                targetType: "text",
+                blockAnchor: "block-1",
+                startOffset: 0,
+                endOffset: 10,
+                quote: "Raft quote",
+                prefix: "",
+                suffix: "",
+                assetKey: "",
+                color: "yellow",
+                note: "重点",
+                qa: [],
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              },
+            ],
+          },
+        }),
+      },
+    });
+
+    await app.waitFor("id:bookshelf-screen");
+
+    // 1. Native File Picker Upload
+    app.onPick(() => [
+      {
+        name: "picked.md",
+        type: "text/markdown",
+        data: new TextEncoder().encode("# Picked File\n"),
+      },
+    ]);
+    await app.press("id:btn-open-upload");
+    await app.waitFor("id:upload-sheet");
+    await app.type("id:upload-folder-input", "notes");
+    await app.press("id:btn-pick-upload");
+    await app.waitUntil(() => uploadedPath !== null);
+    expect(uploadedPath).toContain("notes%2Fpicked.md");
+    await app.press("id:btn-close-upload");
+
+    // 2. Clips Library Tab
+    await app.press("id:tab-clips");
+    await app.waitFor("id:clip-card-clip-1");
+    expect(app.texts()).toContain("Deep Dive into NSH");
+
+    // 3. Annotations Tab + Export Markdown to Clipboard
+    await app.press("id:tab-annotations");
+    await app.waitFor("id:global-ann-ann-1");
+    await app.press("id:btn-export-all-anns");
+    await app.waitUntil(() => (app.clipboard() ?? "").includes("> Raft quote"));
+
+    // 4. System URL Scheme Share Clip (`anyreader://clip?url=...`)
+    await app.openWithUrl(
+      "anyreader://clip?url=https%3A%2F%2Fblog.rust-lang.org%2Fpost",
+    );
+    await app.waitUntil(() =>
+      clippedUrls.includes("https://blog.rust-lang.org/post"),
+    );
   });
 });

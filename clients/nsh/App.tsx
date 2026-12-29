@@ -4,12 +4,22 @@ import { Window } from "nsh/desktop";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { ShellScreen } from "./src/screens/ShellScreen";
 import {
+  decodeTextBytesNative,
+  loadOfflineDoc,
+  saveOfflineDoc,
+} from "./src/services/nativeBridge";
+import { registerClipUrlSchemeHandler } from "./src/services/urlScheme";
+import {
   authPhase,
   bootstrapAuth,
   clearDegradedAndRelogin,
   degradedMessage,
 } from "./src/stores/authStore";
 import { initPrefs } from "./src/stores/prefsStore";
+import {
+  registerOfflineDocHook,
+  registerTextDecoder,
+} from "./src/stores/readerStore";
 
 function DegradedScreen() {
   return (
@@ -76,6 +86,18 @@ function BootScreen() {
 }
 
 function App() {
+  // Wire native Rust GB18030 decoder, SQLite offline cache, and URL-scheme clip handler
+  registerTextDecoder(decodeTextBytesNative);
+  registerOfflineDocHook({
+    saveDoc(path, bytes, etag) {
+      saveOfflineDoc(path, bytes, etag);
+    },
+    loadDoc(path) {
+      return loadOfflineDoc(path).bytes;
+    },
+  });
+  registerClipUrlSchemeHandler();
+
   void initPrefs();
   void bootstrapAuth();
 
