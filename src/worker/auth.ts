@@ -1,7 +1,49 @@
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
+import type { AuthKind, TokenScope } from '../shared/auth';
+import {
+  parseBearerHeader,
+  TokenStorageUnavailableError,
+  touchBearerToken,
+  verifyBearerToken,
+} from './tokens';
 
 export const COOKIE_NAME = 'any_reader_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+
+export type AuthPermission = 'library:read' | 'clips:read' | 'clips:write' | 'owner:write' | 'tokens:manage';
+
+export type AuthContext =
+  | {
+      kind: 'cookie';
+      username: string;
+      scope: 'full';
+    }
+  | {
+      kind: 'bearer';
+      username: string;
+      scope: TokenScope;
+      tokenId: string;
+      tokenName: string;
+      expiresAt: number | null;
+    };
+
+export interface AppEnv {
+  Bindings: Env;
+  Variables: {
+    auth: AuthContext;
+  };
+}
+
+const SCOPE_PERMISSIONS: Record<TokenScope, ReadonlySet<AuthPermission>> = {
+  clip: new Set<AuthPermission>(['clips:read', 'clips:write']),
+  read: new Set<AuthPermission>(['library:read', 'clips:read']),
+  full: new Set<AuthPermission>(['library:read', 'clips:read', 'clips:write', 'owner:write']),
+};
+
+export function hasPermission(auth: AuthContext, permission: AuthPermission): boolean {
+  if (auth.kind === 'cookie') return true;
+  return SCOPE_PERMISSIONS[auth.scope].has(permission);
+}
 
 export interface AuthConfig {
   username: string;
@@ -171,35 +213,143 @@ export function buildClearCookie(requestUrl: string): string {
   return `${COOKIE_NAME}=; ${cookieAttributes(requestUrl, 0)}`;
 }
 
-export async function isAuthenticated(
+export function scheduleBackground(c: Context<AppEnv>, task: Promise<unknown>): void {
+  try {
+    c.executionCtx.waitUntil(task);
+  } catch {
+    void task.catch(() => {});
+  }
+}
+
+export type ResolveAuthResult =
+  | { status: 'ok'; auth: AuthContext; renewedCookie?: string }
+  | { status: 'unconfigured' }
+  | { status: 'db_unavailable'; error: string }
+  | { status: 'unauthorized' };
+
+export async function resolveAuth(
   request: Request,
   env: Env,
-): Promise<{ ok: boolean; username?: string; renewedCookie?: string }> {
+  schedule?: (task: Promise<unknown>) => void,
+): Promise<ResolveAuthResult> {
   const config = readAuthConfig(env);
-  if (!config) return { ok: false };
-  const token = parseCookie(request.headers.get('cookie'), COOKIE_NAME);
-  if (!token) return { ok: false };
+  if (!config) return { status: 'unconfigured' };
+
+  const bearer = parseBearerHeader(request.headers.get('authorization'));
+  if (bearer.present) {
+    // Fail closed: never fall back to Cookie when an Authorization header is present.
+    if (!bearer.token) return { status: 'unauthorized' };
+    const nowMs = Date.now();
+    try {
+      const verified = await verifyBearerToken(env.DB, bearer.token, nowMs);
+      if (!verified) return { status: 'unauthorized' };
+      if (verified.needsTouch) {
+        const touchTask = touchBearerToken(env.DB, verified.tokenInfo.id, nowMs);
+        if (schedule) schedule(touchTask);
+        else void touchTask.catch(() => {});
+      }
+      return {
+        status: 'ok',
+        auth: {
+          kind: 'bearer',
+          username: config.username,
+          scope: verified.tokenInfo.scope,
+          tokenId: verified.tokenInfo.id,
+          tokenName: verified.tokenInfo.name,
+          expiresAt: verified.tokenInfo.expiresAt,
+        },
+      };
+    } catch (error) {
+      if (error instanceof TokenStorageUnavailableError) {
+        return { status: 'db_unavailable', error: error.message };
+      }
+      throw error;
+    }
+  }
+
+  const cookieToken = parseCookie(request.headers.get('cookie'), COOKIE_NAME);
+  if (!cookieToken) return { status: 'unauthorized' };
   const nowSec = Math.floor(Date.now() / 1000);
-  const result = await verifySessionWithExpiry(token, config, nowSec);
-  if (!result.ok) return { ok: false };
+  const result = await verifySessionWithExpiry(cookieToken, config, nowSec);
+  if (!result.ok) return { status: 'unauthorized' };
   let renewedCookie: string | undefined;
   if (shouldRenewSession(result.expiresAt, nowSec)) {
     const nextToken = await signSession(nowSec + SESSION_TTL_SECONDS, config);
     renewedCookie = buildSessionCookie(nextToken, request.url, SESSION_TTL_SECONDS);
   }
-  return { ok: true, username: config.username, renewedCookie };
+  return {
+    status: 'ok',
+    auth: { kind: 'cookie', username: config.username, scope: 'full' },
+    renewedCookie,
+  };
 }
 
-export const requireOwner: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
-  const config = readAuthConfig(c.env);
-  if (!config) return c.json({ error: '服务端账号未配置' }, 500);
-  const token = parseCookie(c.req.header('cookie'), COOKIE_NAME);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const result = token ? await verifySessionWithExpiry(token, config, nowSec) : { ok: false as const };
-  if (!result.ok) return c.json({ error: '未登录或会话已过期' }, 401);
-  if (shouldRenewSession(result.expiresAt, nowSec)) {
-    const nextToken = await signSession(nowSec + SESSION_TTL_SECONDS, config);
-    c.header('Set-Cookie', buildSessionCookie(nextToken, c.req.url, SESSION_TTL_SECONDS));
+export async function isAuthenticated(
+  request: Request,
+  env: Env,
+  schedule?: (task: Promise<unknown>) => void,
+): Promise<{ ok: boolean; dbUnavailable?: string; auth?: AuthContext; username?: string; renewedCookie?: string }> {
+  const resolved = await resolveAuth(request, env, schedule);
+  if (resolved.status === 'db_unavailable') return { ok: false, dbUnavailable: resolved.error };
+  if (resolved.status !== 'ok') return { ok: false };
+  return { ok: true, auth: resolved.auth, username: resolved.auth.username, renewedCookie: resolved.renewedCookie };
+}
+
+export function requirePermission(permission: AuthPermission): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const resolved = await resolveAuth(c.req.raw, c.env, (task) => scheduleBackground(c, task));
+    if (resolved.status === 'unconfigured') return c.json({ error: '服务端账号未配置' }, 500);
+    if (resolved.status === 'db_unavailable') return c.json({ error: resolved.error }, 503);
+    if (resolved.status !== 'ok') return c.json({ error: '未登录或会话已过期' }, 401);
+    if (!hasPermission(resolved.auth, permission)) {
+      return c.json({ error: '当前令牌权限不足' }, 403);
+    }
+    if (resolved.renewedCookie) {
+      c.header('Set-Cookie', resolved.renewedCookie);
+    }
+    c.set('auth', resolved.auth);
+    await next();
+  };
+}
+
+export const requireOwner: MiddlewareHandler<AppEnv> = requirePermission('owner:write');
+
+export const requireBearerOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const resolved = await resolveAuth(c.req.raw, c.env, (task) => scheduleBackground(c, task));
+  if (resolved.status === 'unconfigured') return c.json({ error: '服务端账号未配置' }, 500);
+  if (resolved.status === 'db_unavailable') return c.json({ error: resolved.error }, 503);
+  if (resolved.status !== 'ok' || resolved.auth.kind !== 'bearer') {
+    return c.json({ error: '请使用有效的 Bearer 令牌调用此接口' }, 401);
+  }
+  c.set('auth', resolved.auth);
+  await next();
+};
+
+export function isAllowedMutationOrigin(request: Request, authKind: AuthKind): boolean {
+  const origin = request.headers.get('origin');
+  const expected = new URL(request.url).origin;
+  if (authKind === 'cookie') {
+    return origin !== null && origin === expected;
+  }
+  return origin === null || origin === expected;
+}
+
+export function isNotForeignOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  return origin === null || origin === new URL(request.url).origin;
+}
+
+export const requireMutationOrigin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const auth = c.get('auth');
+  if (!isAllowedMutationOrigin(c.req.raw, auth.kind)) {
+    return c.json({ error: '请求来源无效' }, 403);
+  }
+  await next();
+};
+
+export const rejectForeignOrigin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!isNotForeignOrigin(c.req.raw)) {
+    return c.json({ error: '请求来源无效' }, 403);
   }
   await next();
 };

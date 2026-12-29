@@ -1,4 +1,4 @@
-import { LogOut, X } from 'lucide-react';
+import { KeyRound, LogOut, X } from 'lucide-react';
 import { useEffect } from 'react';
 import type { FontSize } from './TopBar';
 
@@ -14,6 +14,7 @@ export interface SettingsPanelProps {
   onChangeTheme: (theme: ThemePreference) => void;
   onChangeFontSize: (size: FontSize) => void;
   onChangeReadingWidth?: (width: ReadingWidth) => void;
+  onOpenApiTokens?: () => void;
   onLogout: () => void;
   onClose: () => void;
 }
@@ -46,6 +47,7 @@ export function SettingsPanel({
   onChangeTheme,
   onChangeFontSize,
   onChangeReadingWidth,
+  onOpenApiTokens,
   onLogout,
   onClose,
 }: SettingsPanelProps) {
@@ -121,6 +123,12 @@ export function SettingsPanel({
         ) : null}
 
         <div className="settings-divider" />
+        {onOpenApiTokens ? (
+          <button className="settings-action" type="button" onClick={onOpenApiTokens}>
+            <KeyRound size={15} aria-hidden="true" />
+            API 令牌管理
+          </button>
+        ) : null}
         <div className="settings-account">
           <span className="avatar">{initial}</span>
           {username}

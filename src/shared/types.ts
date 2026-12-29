@@ -19,10 +19,17 @@ export interface TreeResponse {
   nextCursor?: string;
 }
 
+import type { AuthKind, TokenScope } from './auth';
+
 export interface MeResponse {
   authenticated: boolean;
   username?: string;
   role?: 'owner';
+  authKind?: AuthKind;
+  scope?: TokenScope;
+  tokenId?: string;
+  tokenName?: string;
+  expiresAt?: number | null;
   features?: FeatureFlags;
 }
 

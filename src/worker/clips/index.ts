@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { requireOwner } from '../auth';
+import { requireMutationOrigin, requireOwner, requirePermission, type AppEnv } from '../auth';
 import { isAiConfigured } from '../ai';
 import {
   applyImageDefinitions,
@@ -38,13 +38,8 @@ const UUID = /^[a-z0-9-]{8,64}$/;
 const VALID_SOURCES = new Set<ClipSourceKind>(['web', 'wechat', 'x']);
 const VALID_READ = new Set<ClipReadFilter>(['unread', 'reading', 'done']);
 
-function allowedOrigin(request: Request): boolean {
-  const origin = request.headers.get('origin');
-  return origin !== null && origin === new URL(request.url).origin;
-}
-
-export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
-  app.get('/api/clips', requireOwner, async (c) => {
+export function registerClipRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/clips', requirePermission('clips:read'), async (c) => {
     const archivedParam = c.req.query('archived');
     const mode: ClipListMode = archivedParam === 'only' ? 'archived' : archivedParam === '1' ? 'all' : 'active';
     const rawLimit = Number(c.req.query('limit'));
@@ -72,8 +67,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json({ clips: enriched, counts, tags: tagSummaries, hasMore });
   });
 
-  app.post('/api/clips', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.post('/api/clips', requirePermission('clips:write'), requireMutationOrigin, async (c) => {
     let body: { url?: unknown; tags?: unknown };
     try {
       body = await c.req.json();
@@ -95,8 +89,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json({ clip, created }, created ? 201 : 200);
   });
 
-  app.put('/api/clips/:id/tags', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.put('/api/clips/:id/tags', requirePermission('clips:write'), requireMutationOrigin, async (c) => {
     const id = c.req.param('id');
     if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
     const existing = await getClip(c.env.DB, id);
@@ -113,8 +106,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json({ clip: updated ?? { ...existing, tags } });
   });
 
-  app.post('/api/clips/:id/auto-tag', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.post('/api/clips/:id/auto-tag', requireOwner, requireMutationOrigin, async (c) => {
     const id = c.req.param('id');
     if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
     if (!isAiConfigured(c.env)) return c.json({ error: '服务端未配置 AI 模型' }, 503);
@@ -140,8 +132,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     }
   });
 
-  app.patch('/api/clip-tags', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.patch('/api/clip-tags', requireOwner, requireMutationOrigin, async (c) => {
     let body: { from?: unknown; to?: unknown };
     try {
       body = await c.req.json();
@@ -156,16 +147,14 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json(result);
   });
 
-  app.delete('/api/clip-tags', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.delete('/api/clip-tags', requireOwner, requireMutationOrigin, async (c) => {
     const rawTag = c.req.query('tag') ?? '';
     const deleted = await deleteClipTag(c.env.DB, rawTag);
     if (!deleted) return c.json({ error: '非法标签名' }, 400);
     return c.json({ ok: true, tag: deleted });
   });
 
-  app.post('/api/clips/:id/retry', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.post('/api/clips/:id/retry', requirePermission('clips:write'), requireMutationOrigin, async (c) => {
     if (!UUID.test(c.req.param('id'))) return c.json({ error: '非法收藏 ID' }, 400);
     const clip = await retryClip(c.env.DB, c.req.param('id'), Date.now());
     if (!clip) return c.json({ error: '收藏不存在' }, 404);
@@ -180,8 +169,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json({ clip: record });
   });
 
-  app.post('/api/clips/:id/refetch', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.post('/api/clips/:id/refetch', requireOwner, requireMutationOrigin, async (c) => {
     if (!UUID.test(c.req.param('id'))) return c.json({ error: '非法收藏 ID' }, 400);
     const clip = await refetchClip(c.env.DB, c.req.param('id'), Date.now());
     if (!clip) return c.json({ error: '收藏不存在' }, 404);
@@ -196,8 +184,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json({ clip: record });
   });
 
-  app.post('/api/clips/:id/archive-images', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.post('/api/clips/:id/archive-images', requireOwner, requireMutationOrigin, async (c) => {
     if (!UUID.test(c.req.param('id'))) return c.json({ error: '非法收藏 ID' }, 400);
     const queued = await queueArchiveClipImages(c.env.DB, c.req.param('id'), Date.now());
     if ('error' in queued) return c.json({ error: queued.error }, queued.status);
@@ -211,8 +198,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json({ clip: queued.clip });
   });
 
-  app.put('/api/clips/:id/content', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.put('/api/clips/:id/content', requirePermission('clips:write'), requireMutationOrigin, async (c) => {
     const id = c.req.param('id');
     if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
     const clip = await getClip(c.env.DB, id);
@@ -235,8 +221,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     }
   });
 
-  app.patch('/api/clips/:id/archive', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.patch('/api/clips/:id/archive', requireOwner, requireMutationOrigin, async (c) => {
     const id = c.req.param('id');
     if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
     let body: { archived?: unknown };
@@ -253,8 +238,7 @@ export function registerClipRoutes(app: Hono<{ Bindings: Env }>): void {
     return clip ? c.json({ clip }) : c.json({ error: '收藏不存在' }, 404);
   });
 
-  app.delete('/api/clips/:id', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.delete('/api/clips/:id', requireOwner, requireMutationOrigin, async (c) => {
     const id = c.req.param('id');
     if (!UUID.test(id)) return c.json({ error: '非法收藏 ID' }, 400);
     const deleted = await deleteClip(c.env, id);

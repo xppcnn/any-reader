@@ -2,7 +2,7 @@
 
 跨端私有文档阅读器：把一整套 Markdown 目录、PDF、图片与剪藏文章放进私有 Cloudflare R2，通过 Cloudflare Workers + D1 + Queues 与内置单账号登录页，在公司电脑、个人电脑与手机上安全地阅读、摘录、AI 伴读与中英对照翻译。
 
-设计文档：`docs/phase1-design.md`、`docs/phase2-design.md`、`docs/artideck/specs/2026-12-19-phase4-web-clipper-design.md`、`docs/artideck/specs/2026-12-21-bilingual-translation-design.md`、`docs/artideck/specs/2026-12-22-clipper-expansion-design.md`、`docs/artideck/specs/2026-12-22-background-translation-design.md`。
+设计文档：`docs/phase1-design.md`、`docs/phase2-design.md`、`docs/artideck/specs/2026-12-19-phase4-web-clipper-design.md`、`docs/artideck/specs/2026-12-21-bilingual-translation-design.md`、`docs/artideck/specs/2026-12-22-clipper-expansion-design.md`、`docs/artideck/specs/2026-12-22-background-translation-design.md`、`docs/artideck/specs/2026-12-28-clips-tag-library-design.md`、`docs/artideck/specs/2026-12-29-bearer-token-auth-design.md`。
 
 ## 功能范围（已上线）
 
@@ -95,7 +95,7 @@ npm run deploy
 
 ### 登录接口防爆破（Cloudflare 免费 WAF 限速）
 
-登录页暴露在公网，建议在 Cloudflare 控制台为 `POST /api/auth/login` 加一条免费的 Rate limiting 规则（例如单 IP 每分钟 10 次，超限 Block 或 Managed Challenge）。这与代码中的常量时间校验互补，无需额外 Worker 绑定。
+登录页与密码换发接口暴露在公网，建议在 Cloudflare 控制台为 `POST /api/auth/login` 与 `POST /api/auth/token` 加一条免费的 Rate limiting 规则（例如单 IP 每分钟 10 次，超限 Block 或 Managed Challenge）。这与代码中的常量时间校验互补，无需额外 Worker 绑定。
 
 ### 上传本地目录到 R2（内置脚本）
 
@@ -159,7 +159,8 @@ rclone sync ~/notes r2:any-reader-files --fast-list --transfers 8 --checkers 16
 ## 安全说明
 
 - 关闭 R2 公开访问——所有文件必须经鉴权后由 Worker 代理输出；任何凭证都不进入 URL、`<img src>` 或 `localStorage`。
-- 会话 Cookie：`any_reader_session`，`HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`，生产 HTTPS 带 `Secure`；仅 `http://localhost` / `127.0.0.1` 省略 `Secure`。
+- 会话 Cookie：`any_reader_session`，`HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`，生产 HTTPS 带 `Secure`；仅 `http://localhost` / `127.0.0.1` 及私有局域网 HTTP 省略 `Secure`。
+- Bearer Token（PAT `ar_pat_...` & 设备令牌 `ar_dev_...`）：256-bit CSPRNG 生成，D1 `api_tokens` 表仅存 SHA-256 哈希与前 15 字符脱敏前缀；仅接受 `Authorization: Bearer` 请求头（拒绝 Query 传参），无效 Bearer 严格 Fail-Closed 绝不回退 Cookie；支持 `clip` / `read` / `full` 三级最小权限，且令牌管理接口（`/api/auth/tokens*`）仅允许浏览器 Cookie 会话调用。
 - 登录校验对用户名与密码分别计算 SHA-256 后常量时间比对，统一返回 `401 用户名或密码错误`。
 - `src/shared/path.ts` 统一拒绝空字节、反斜杠、控制字符、`.` / `..` 空段与前导斜杠；目录分享前缀校验强制以 `/` 结尾（Phase 3 复用）。
 - Markdown 渲染后经 DOMPurify 清洗（保留 KaTeX/MathML 与 `data-*` 内部标记）；Mermaid 强制 `securityLevel: 'strict'`；SVG 代理响应附 `Content-Security-Policy: sandbox`。
@@ -202,6 +203,10 @@ any-reader/
 | `/api/auth/me` | GET | 公开 | 始终 `200`：`{ authenticated, username?, role? }` |
 | `/api/auth/login` | POST | 公开 | `{ username, password }` → `200 { ok, username }` + `Set-Cookie`；失败统一 `401`，未配置账号 `500` |
 | `/api/auth/logout` | POST | 公开 | `200 { ok: true }` + 清除 Cookie |
+| `/api/auth/token` | POST | 公开（校验密码） | `{ username, password, name, scope?, expiresInDays? }` → `201 { token, tokenInfo }`（签发 `ar_dev_...` 设备令牌，明文仅返回一次） |
+| `/api/auth/token/revoke` | POST | Bearer | 吊销当前请求携带的 Bearer 令牌自身 → `200 { ok, id, revokedAt }` |
+| `/api/auth/tokens` | GET/POST | Cookie 专属 | 查询活跃令牌列表（`?includeRevoked=1` 含已吊销）/ 签发 PAT（`ar_pat_...`，`POST` 严校验同源 `Origin`，禁止 Bearer 调用） |
+| `/api/auth/tokens/:id` | DELETE | Cookie 专属 | 软吊销指定 ID 的 PAT 或设备令牌（严校验同源 `Origin`，幂等） |
 | `/api/tree` | GET | Owner | `?prefix=<dir/>` → `{ prefix, folders, files, truncated }`；非法前缀 `400` |
 | `/api/file` | GET | Owner | `?path=<key>`；支持 `Range`（`206`/`416`），扩展名兜底 `Content-Type`，SVG 加沙箱头 |
 | `/api/file` | HEAD | Owner | 同 GET 校验与响应头，无正文（供 pdf.js Range 探测） |

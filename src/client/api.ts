@@ -1,4 +1,10 @@
 import type { ApiError, LoginResponse, MeResponse, TreeResponse } from '../shared/types';
+import type {
+  CreatePatRequest,
+  CreateTokenResponse,
+  ListTokensResponse,
+  RevokeTokenResponse,
+} from '../shared/auth';
 import { decodeTextBytes } from '../shared/text-encoding';
 
 export class ApiRequestError extends Error {
@@ -303,4 +309,32 @@ export async function askAi(body: AskRequest, handlers: AskStreamHandlers, signa
       // already released
     }
   }
+}
+
+
+export async function fetchApiTokens(includeRevoked = false): Promise<ListTokensResponse> {
+  const query = includeRevoked ? '?includeRevoked=1' : '';
+  const res = await request(`/api/auth/tokens${query}`, { credentials: 'same-origin' });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return (await res.json()) as ListTokensResponse;
+}
+
+export async function createPatToken(payload: CreatePatRequest): Promise<CreateTokenResponse> {
+  const res = await request('/api/auth/tokens', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return (await res.json()) as CreateTokenResponse;
+}
+
+export async function revokeApiTokenById(id: string): Promise<RevokeTokenResponse> {
+  const res = await request(`/api/auth/tokens/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new ApiRequestError(await readErrorMessage(res), res.status);
+  return (await res.json()) as RevokeTokenResponse;
 }

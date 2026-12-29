@@ -17,9 +17,8 @@ import {
   type TranslationSegmentKind,
 } from '../shared/translation';
 import { isAiConfigured } from './ai';
-import { requireOwner } from './auth';
+import { requireMutationOrigin, requireOwner, requirePermission, type AppEnv } from './auth';
 import {
-  allowedOrigin,
   callUpstreamTranslate,
   findCachedHashes,
   upsertTranslations,
@@ -217,8 +216,8 @@ function validateCreateJobInput(
   return { ok: true, value: { docPath, targetLang: 'zh', items: Array.from(deduped.values()) } };
 }
 
-export function registerTranslationJobRoutes(app: Hono<{ Bindings: Env }>): void {
-  app.get('/api/translations/job', requireOwner, async (c) => {
+export function registerTranslationJobRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/translations/job', requirePermission('library:read'), async (c) => {
     const docPath = c.req.query('path') ?? '';
     if (!isValidKey(docPath)) return c.json({ error: '非法文件路径' }, 400);
     const lang = c.req.query('lang') ?? TRANSLATION_TARGET_LANG;
@@ -229,8 +228,7 @@ export function registerTranslationJobRoutes(app: Hono<{ Bindings: Env }>): void
     return c.json(response);
   });
 
-  app.post('/api/translations/jobs', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.post('/api/translations/jobs', requireOwner, requireMutationOrigin, async (c) => {
     if (!isAiConfigured(c.env)) return c.json({ error: 'AI 服务未配置' }, 503);
     if (!c.env.TRANSLATIONS_QUEUE) return c.json({ error: '后台翻译队列未配置' }, 503);
 
@@ -332,8 +330,7 @@ export function registerTranslationJobRoutes(app: Hono<{ Bindings: Env }>): void
     return c.json(response, 201);
   });
 
-  app.delete('/api/translations/jobs/:id', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.delete('/api/translations/jobs/:id', requireOwner, requireMutationOrigin, async (c) => {
     const id = c.req.param('id');
     if (!JOB_ID_RE.test(id)) return c.json({ error: '非法任务 ID' }, 400);
 

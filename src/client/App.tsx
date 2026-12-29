@@ -73,6 +73,7 @@ const GlobalAnnotationsView = lazy(() =>
   import('./components/GlobalAnnotationsView').then((m) => ({ default: m.GlobalAnnotationsView })),
 );
 const SettingsPanel = lazy(() => import('./components/SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
+const ApiTokensDialog = lazy(() => import('./components/ApiTokensDialog').then((m) => ({ default: m.ApiTokensDialog })));
 const TranslationBar = lazy(() => import('./components/TranslationBar').then((m) => ({ default: m.TranslationBar })));
 
 const THEME_KEY = 'any-reader:theme';
@@ -178,6 +179,7 @@ export default function App() {
   const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; anchorTop: number; left: number } | null>(null);
   const pendingJumpRef = useRef<Annotation | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tokensOpen, setTokensOpen] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<{ total: number; current: number }>({ total: 0, current: 1 });
   const [pdfOutline, setPdfOutline] = useState<PdfOutlineItem[]>([]);
   const [viewerReady, setViewerReady] = useState(false);
@@ -1048,22 +1050,39 @@ export default function App() {
     );
   }
 
-  const settingsPanel = settingsOpen ? (
-    <Suspense fallback={null}>
-      <SettingsPanel
-        open={settingsOpen}
-        theme={themePref}
-        fontSize={fontSize}
-        readingWidth={readingWidth}
-        username={username}
-        onChangeTheme={setThemePref}
-        onChangeFontSize={setFontSize}
-        onChangeReadingWidth={setReadingWidth}
-        onLogout={() => void handleLogout()}
-        onClose={() => setSettingsOpen(false)}
-      />
-    </Suspense>
-  ) : null;
+  const settingsPanel = (
+    <>
+      {settingsOpen ? (
+        <Suspense fallback={null}>
+          <SettingsPanel
+            open={settingsOpen}
+            theme={themePref}
+            fontSize={fontSize}
+            readingWidth={readingWidth}
+            username={username}
+            onChangeTheme={setThemePref}
+            onChangeFontSize={setFontSize}
+            onChangeReadingWidth={setReadingWidth}
+            onOpenApiTokens={() => {
+              setSettingsOpen(false);
+              setTokensOpen(true);
+            }}
+            onLogout={() => void handleLogout()}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+      {tokensOpen ? (
+        <Suspense fallback={null}>
+          <ApiTokensDialog
+            open={tokensOpen}
+            onClose={() => setTokensOpen(false)}
+            onUnauthorized={handleUnauthorized}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
 
   const reauthOverlay = reauthOpen ? (
     <LoginView
@@ -1292,7 +1311,7 @@ export default function App() {
   ];
 
   const radialHidden = Boolean(
-    drawer || askTarget || settingsOpen || bubble || selectionActive || imageOverlayActive || clipsOpen,
+    drawer || askTarget || settingsOpen || tokensOpen || bubble || selectionActive || imageOverlayActive || clipsOpen,
   );
 
   return (

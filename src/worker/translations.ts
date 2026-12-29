@@ -14,7 +14,7 @@ import {
   type TranslationSegmentKind,
 } from '../shared/translation';
 import { isAiConfigured, resolveChatBaseUrl } from './ai';
-import { requireOwner } from './auth';
+import { requireMutationOrigin, requireOwner, requirePermission, type AppEnv } from './auth';
 import {
   clearDocTranslationJobsAndCache,
   getActiveTranslationJob,
@@ -50,11 +50,6 @@ interface ValidatedBatch {
   docPath: string;
   targetLang: 'zh';
   items: ValidatedTranslationItem[];
-}
-
-export function allowedOrigin(request: Request): boolean {
-  const origin = request.headers.get('origin');
-  return origin !== null && origin === new URL(request.url).origin;
 }
 
 function validateBatchInput(input: unknown): { ok: true; value: ValidatedBatch } | { ok: false; error: string } {
@@ -336,8 +331,8 @@ export async function upsertTranslations(
   }
 }
 
-export function registerTranslationRoutes(app: Hono<{ Bindings: Env }>): void {
-  app.get('/api/translations', requireOwner, async (c) => {
+export function registerTranslationRoutes(app: Hono<AppEnv>): void {
+  app.get('/api/translations', requirePermission('library:read'), async (c) => {
     const docPath = c.req.query('path') ?? '';
     if (!isValidKey(docPath)) return c.json({ error: '非法文件路径' }, 400);
     const lang = c.req.query('lang') ?? TRANSLATION_TARGET_LANG;
@@ -349,8 +344,7 @@ export function registerTranslationRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json({ items, promptVersion: TRANSLATION_PROMPT_VERSION, serverTime });
   });
 
-  app.post('/api/translations/batch', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.post('/api/translations/batch', requireOwner, requireMutationOrigin, async (c) => {
     if (!isAiConfigured(c.env)) return c.json({ error: 'AI 服务未配置' }, 503);
 
     let body: unknown;
@@ -419,8 +413,7 @@ export function registerTranslationRoutes(app: Hono<{ Bindings: Env }>): void {
     return c.json(response);
   });
 
-  app.delete('/api/translations', requireOwner, async (c) => {
-    if (!allowedOrigin(c.req.raw)) return c.json({ error: '请求来源无效' }, 403);
+  app.delete('/api/translations', requireOwner, requireMutationOrigin, async (c) => {
     const docPath = c.req.query('path') ?? '';
     if (!isValidKey(docPath)) return c.json({ error: '非法文件路径' }, 400);
     const lang = c.req.query('lang') ?? TRANSLATION_TARGET_LANG;

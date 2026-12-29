@@ -3054,6 +3054,25 @@ input {
   justify-content: center;
   font: 600 11px/1 var(--font-ui);
 }
+.settings-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  margin-bottom: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: 500 13.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+.settings-action:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
 .settings-logout {
   display: flex;
   align-items: center;
@@ -3669,6 +3688,10 @@ mark.pdf-search-hit.is-current {
   }
   .settings-account {
     padding-bottom: 14px;
+  }
+  .settings-action {
+    height: 40px;
+    border-radius: 10px;
   }
   .settings-logout {
     height: 42px;
@@ -6307,5 +6330,262 @@ mark.reader-highlight.is-flash {
   .clips-lib-composer-row {
     flex-direction: column;
     align-items: stretch;
+  }
+}
+
+
+/* ============ API Tokens Dialog ============ */
+.tokens-dialog {
+  max-height: min(86dvh, 760px);
+  overflow: hidden;
+}
+.tokens-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tokens-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+.tokens-form .settings-seg {
+  margin-bottom: 0;
+}
+.tokens-form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tokens-name-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: var(--type-small);
+  box-sizing: border-box;
+}
+.tokens-name-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+.tokens-ttl-select {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: var(--type-small);
+  box-sizing: border-box;
+}
+.tokens-scope-hint {
+  margin: 0;
+  font: var(--type-small);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+.tokens-submit-btn {
+  align-self: flex-start;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.tokens-secret-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-control);
+  background: var(--color-accent-soft);
+}
+.tokens-secret-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 12.5px/1.4 var(--font-ui);
+  color: var(--color-accent);
+}
+.tokens-secret-value {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+  user-select: all;
+  color: var(--color-text);
+}
+.tokens-secret-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tokens-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+.tokens-example {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.tokens-example summary {
+  cursor: pointer;
+}
+.tokens-example-code {
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.tokens-list-wrap {
+  min-height: 0;
+}
+.tokens-list {
+  max-height: 34dvh;
+}
+.tokens-row {
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.tokens-row-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tokens-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tokens-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+.tokens-row-meta code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+.tokens-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.tokens-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font: 500 12px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tokens-btn:hover:not(:disabled) {
+  border-color: var(--color-text-muted);
+  color: var(--color-text);
+}
+.tokens-btn-danger {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.tokens-btn-danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+.tokens-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tokens-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+}
+.tokens-badge-scope-clip {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.tokens-badge-scope-full {
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
+}
+.tokens-badge-expired {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+@media (max-width: 767px) {
+  .tokens-dialog {
+    max-height: 85dvh;
+  }
+  .tokens-form-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tokens-name-input,
+  .tokens-ttl-select {
+    width: 100%;
+    height: 36px;
+  }
+  .tokens-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .tokens-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tokens-row-actions {
+    justify-content: flex-end;
+    padding-top: 2px;
   }
 }

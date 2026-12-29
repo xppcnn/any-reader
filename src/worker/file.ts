@@ -51,6 +51,7 @@ export function buildFileResponseHeaders(key: string, etag: string, size: number
   headers.set('Accept-Ranges', 'bytes');
   headers.set('ETag', etag);
   headers.set('Cache-Control', 'private, max-age=60');
+  headers.set('Vary', 'Cookie, Authorization');
   headers.set('X-Content-Type-Options', 'nosniff');
   if (SANDBOXED_EXTENSIONS.has(extensionOf(key))) headers.set('Content-Security-Policy', 'sandbox');
   headers.set('Content-Length', String(size));
