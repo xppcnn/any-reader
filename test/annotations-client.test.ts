@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTextAnchor, lineAnchor, resolveTextAnchor } from '../src/client/annotations/anchor';
 import { applyAnnotationHighlights } from '../src/client/annotations/highlight';
 import { boundaryOffset, readSelection } from '../src/client/annotations/selection';
-import { AnnotationBubble } from '../src/client/components/AnnotationBubble';
+import { AnnotationBubble, computeBubblePosition } from '../src/client/components/AnnotationBubble';
 import { AnnotationsPanel } from '../src/client/components/AnnotationsPanel';
 import { MdViewer } from '../src/client/viewers/MdViewer';
 import { applySearchHighlights } from '../src/client/pdf/search';
@@ -453,5 +453,49 @@ describe('Orphan highlight fallback and annotation management UX', () => {
     expect(jumpBtns[1]?.disabled).toBe(true);
 
     act(() => root.unmount());
+  });
+});
+
+describe('computeBubblePosition', () => {
+  it('places below anchor when room permits, flips above near viewport bottom, and clamps tall highlights cleanly inside viewport', () => {
+    // Enough space below -> stays below
+    expect(
+      computeBubblePosition({
+        anchorBottom: 200,
+        anchorTop: 170,
+        anchorLeft: 500,
+        bubbleWidth: 320,
+        bubbleHeight: 280,
+        viewportWidth: 1200,
+        viewportHeight: 800,
+      }),
+    ).toEqual({ top: 208, left: 500 });
+
+    // Near bottom (would overflow 560+8+280=848 > 800-12) -> flips ABOVE anchorTop (520 - 8 - 280 = 232)
+    expect(
+      computeBubblePosition({
+        anchorBottom: 560,
+        anchorTop: 520,
+        anchorLeft: 500,
+        bubbleWidth: 320,
+        bubbleHeight: 280,
+        viewportWidth: 1200,
+        viewportHeight: 800,
+      }),
+    ).toEqual({ top: 232, left: 500 });
+
+    // Very tall highlight filling middle (neither below nor above fits) -> clamps so bottom stays inside viewport!
+    const clamped = computeBubblePosition({
+      anchorBottom: 600,
+      anchorTop: 180,
+      anchorLeft: 40,
+      bubbleWidth: 320,
+      bubbleHeight: 300,
+      viewportWidth: 1200,
+      viewportHeight: 700,
+    });
+    expect(clamped.top + 300).toBeLessThanOrEqual(700 - 12);
+    expect(clamped.top).toBeGreaterThanOrEqual(60);
+    expect(clamped.left).toBe(172); // 12 edgeMargin + 160 halfWidth
   });
 });

@@ -175,7 +175,7 @@ export default function App() {
   const [clipsOpen, setClipsOpen] = useState(() => Boolean(initial.file && sharedClipUrls.length > 0));
   const [reauthOpen, setReauthOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; left: number } | null>(null);
+  const [bubble, setBubble] = useState<{ annotation: Annotation; top: number; anchorTop: number; left: number } | null>(null);
   const pendingJumpRef = useRef<Annotation | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<{ total: number; current: number }>({ total: 0, current: 1 });
@@ -682,7 +682,7 @@ export default function App() {
 
   const handleAnnotationClick = useCallback((annotation: Annotation, element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
-    setBubble({ annotation, top: rect.bottom + 8, left: rect.left + rect.width / 2 });
+    setBubble({ annotation, top: rect.bottom + 8, anchorTop: rect.top, left: rect.left + rect.width / 2 });
   }, []);
 
   const handleUnresolved = useCallback((ids: Set<string>) => {
@@ -1422,6 +1422,7 @@ export default function App() {
               key={bubble.annotation.id}
               annotation={bubble.annotation}
               top={bubble.top}
+              anchorTop={bubble.anchorTop}
               left={bubble.left}
               onSaveNote={(note) => handleUpdateNote(bubble.annotation.id, note)}
               onChangeColor={(color) => handleUpdateColor(bubble.annotation.id, color)}

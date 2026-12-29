@@ -1,11 +1,61 @@
 import { Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, AnnotationColor } from '../../shared/types';
 import { ANNOTATION_COLORS } from '../annotations/colors';
+
+export interface BubblePositionInput {
+  anchorBottom: number;
+  anchorTop?: number;
+  anchorLeft: number;
+  bubbleWidth: number;
+  bubbleHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  topMargin?: number;
+  edgeMargin?: number;
+  gap?: number;
+}
+
+/**
+ * Computes fixed viewport coordinates for AnnotationBubble:
+ * prefers below the highlight, flips above when below would overflow,
+ * and falls back to clamping strictly inside the visible viewport.
+ */
+export function computeBubblePosition({
+  anchorBottom,
+  anchorTop,
+  anchorLeft,
+  bubbleWidth,
+  bubbleHeight,
+  viewportWidth,
+  viewportHeight,
+  topMargin = 60,
+  edgeMargin = 12,
+  gap = 8,
+}: BubblePositionInput): { top: number; left: number } {
+  const halfW = bubbleWidth / 2;
+  const minLeft = edgeMargin + halfW;
+  const maxLeft = Math.max(minLeft, viewportWidth - edgeMargin - halfW);
+  const left = Math.max(minLeft, Math.min(maxLeft, anchorLeft));
+
+  const maxTop = Math.max(topMargin, viewportHeight - edgeMargin - bubbleHeight);
+  const belowTop = anchorBottom + gap;
+  if (belowTop <= maxTop) {
+    return { top: Math.max(topMargin, belowTop), left };
+  }
+  if (typeof anchorTop === 'number') {
+    const aboveTop = anchorTop - gap - bubbleHeight;
+    if (aboveTop >= topMargin) {
+      return { top: aboveTop, left };
+    }
+  }
+  return { top: Math.max(topMargin, Math.min(maxTop, belowTop)), left };
+}
 
 export interface AnnotationBubbleProps {
   annotation: Annotation;
   top: number;
+  anchorTop?: number;
   left: number;
   onSaveNote: (note: string) => Promise<void> | void;
   onChangeColor?: (color: AnnotationColor) => Promise<void> | void;
@@ -13,9 +63,13 @@ export interface AnnotationBubbleProps {
   onClose: () => void;
 }
 
+const DEFAULT_WIDTH = 320;
+const DEFAULT_HEIGHT = 280;
+
 export function AnnotationBubble({
   annotation,
   top,
+  anchorTop,
   left,
   onSaveNote,
   onChangeColor,
@@ -25,6 +79,59 @@ export function AnnotationBubble({
   const [note, setNote] = useState(annotation.note);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const bubbleRef = useRef<HTMLDivElement | null>(null);
+
+  const computeInitial = () => {
+    if (typeof window === 'undefined') return { top, left };
+    return computeBubblePosition({
+      anchorBottom: top - 8,
+      anchorTop,
+      anchorLeft: left,
+      bubbleWidth: Math.min(DEFAULT_WIDTH, Math.max(200, window.innerWidth - 24)),
+      bubbleHeight: DEFAULT_HEIGHT,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+  };
+
+  const [pos, setPos] = useState<{ top: number; left: number }>(computeInitial);
+
+  const measureAndPosition = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const el = bubbleRef.current;
+    const rect = el?.getBoundingClientRect();
+    const width = rect && rect.width > 0 ? rect.width : Math.min(DEFAULT_WIDTH, Math.max(200, window.innerWidth - 24));
+    const height = rect && rect.height > 0 ? rect.height : DEFAULT_HEIGHT;
+    const next = computeBubblePosition({
+      anchorBottom: top - 8,
+      anchorTop,
+      anchorLeft: left,
+      bubbleWidth: width,
+      bubbleHeight: height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+    setPos((prev) => (prev.top === next.top && prev.left === next.left ? prev : next));
+  }, [anchorTop, left, top]);
+
+  useLayoutEffect(() => {
+    measureAndPosition();
+  }, [measureAndPosition, annotation.id, confirmDelete]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('resize', measureAndPosition);
+    const el = bubbleRef.current;
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measureAndPosition);
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', measureAndPosition);
+      observer?.disconnect();
+    };
+  }, [measureAndPosition]);
 
   useEffect(() => {
     setNote(annotation.note);
@@ -78,11 +185,14 @@ export function AnnotationBubble({
     }
   };
 
-  const clampLeft = typeof window !== 'undefined' ? Math.max(180, Math.min(window.innerWidth - 180, left)) : left;
-  const clampTop = typeof window !== 'undefined' ? Math.max(64, Math.min(window.innerHeight - 180, top)) : top;
-
   return (
-    <div className="annotation-bubble" role="dialog" aria-label="摘录笔记" style={{ top: clampTop, left: clampLeft }}>
+    <div
+      ref={bubbleRef}
+      className="annotation-bubble"
+      role="dialog"
+      aria-label="摘录笔记"
+      style={{ top: pos.top, left: pos.left }}
+    >
       <div className="annotation-bubble-head">
         <span className="annotation-bubble-label">{annotation.targetType === 'text' ? '摘录' : '图片摘录'}</span>
         {annotation.targetType === 'text' && onChangeColor ? (
