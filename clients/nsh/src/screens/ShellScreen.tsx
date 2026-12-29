@@ -1,186 +1,188 @@
-import { resource, Scroll, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { DeviceInfo } from "any-reader-nsh-native";
-import { ThemeSwitcher } from "../components/ThemeSwitcher";
-import { fetchRootTree, HttpError } from "../services/http";
+import { SettingsSheet } from "../components/SettingsSheet";
 import { authBusy, authSession, logout } from "../stores/authStore";
+import { refreshLibrary, resetLibraryState } from "../stores/libraryStore";
+import {
+  activeRoute,
+  isDesktop,
+  navigateToTab,
+  type PrimaryTab,
+} from "../stores/navStore";
+import { resetReaderState } from "../stores/readerStore";
+import { BookshelfScreen } from "./BookshelfScreen";
+import { ReaderScreen, type ReaderScreenProps } from "./ReaderScreen";
 
-function formatScopeLabel(scope: string): string {
-  if (scope === "full") return "full · 完整读写";
-  if (scope === "read") return "read · 只读模式";
-  return scope;
+const TABS: readonly { id: PrimaryTab; label: string; testID: string }[] = [
+  { id: "bookshelf", label: "书架", testID: "tab-bookshelf" },
+  { id: "clips", label: "剪藏", testID: "tab-clips" },
+  { id: "annotations", label: "摘录", testID: "tab-annotations" },
+];
+
+export interface ShellScreenProps {
+  renderClipsScreen?: () => unknown;
+  renderAnnotationsScreen?: () => unknown;
+  renderUploadSheet?: () => unknown;
+  readerProps?: ReaderScreenProps;
 }
 
-function formatTreeError(err: unknown): string {
-  if (err instanceof HttpError) return err.message;
-  if (err instanceof Error) return err.message;
-  return "加载书库目录失败";
-}
+export function ShellScreen(props: ShellScreenProps = {}) {
+  // Kick off initial library + progress load once shell mounts
+  void refreshLibrary();
 
-export function ShellScreen() {
-  const tree = resource(authSession, (session, { signal }) =>
-    fetchRootTree(session.serverUrl, session.token, signal),
-  );
+  const handleLogout = async () => {
+    resetReaderState();
+    resetLibraryState();
+    await logout();
+  };
 
   return (
-    <Scroll
-      class="flex-1 bg-background"
-      contentStyle={{
-        padding: 20,
-        alignItems: "center",
-      }}
-    >
-      <View class="w-full" style={{ maxWidth: 760, gap: 16 }}>
+    <View testID="workspace-shell" class="flex-1 bg-background">
+      {/* Read-only scope notice (persists cleanly for read PAT sessions) */}
+      {authSession()?.readOnly ? (
         <View
-          class="flex-row items-center justify-between bg-card border border-border rounded-2xl px-5 py-4"
-          style={{ gap: 12, flexWrap: "wrap" }}
+          testID="readonly-banner"
+          class="bg-accent border-b border-border px-4 py-2 flex-row items-center justify-between"
         >
-          <View style={{ gap: 2 }}>
+          <Text
+            class="text-accent-foreground"
+            style={{ fontSize: 12, fontWeight: 600 }}
+          >
+            只读模式（read 令牌）：仅可浏览与阅读，写入/同步/上传已自动禁用
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Top Navigation Bar (when not in full-screen Reader) */}
+      {activeRoute() !== "reader" ? (
+        <View
+          testID="session-card"
+          class="flex-row items-center justify-between bg-card border-b border-border px-4 py-2.5"
+          style={{ gap: 12 }}
+        >
+          <View class="flex-row items-center" style={{ gap: 14 }}>
             <Text
               class="text-foreground"
-              style={{ fontSize: 20, fontWeight: 700 }}
+              style={{ fontSize: 17, fontWeight: 700 }}
             >
               Any Reader
             </Text>
-            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-              M0 鉴权与工作区骨架 · {DeviceInfo.platform()}
-            </Text>
+            {isDesktop() ? (
+              <View class="flex-row items-center" style={{ gap: 4 }}>
+                {TABS.map((tab) => (
+                  <Button
+                    testID={tab.testID}
+                    selected={activeRoute() === tab.id}
+                    onPress={() => navigateToTab(tab.id)}
+                    class={
+                      activeRoute() === tab.id
+                        ? "px-3 py-1.5 rounded-lg bg-accent"
+                        : "px-3 py-1.5 rounded-lg"
+                    }
+                  >
+                    <Text
+                      class={
+                        activeRoute() === tab.id
+                          ? "text-accent-foreground"
+                          : "text-muted-foreground"
+                      }
+                      style={{
+                        fontSize: 13,
+                        fontWeight: activeRoute() === tab.id ? 600 : 400,
+                      }}
+                    >
+                      {tab.label}
+                    </Text>
+                  </Button>
+                ))}
+              </View>
+            ) : null}
           </View>
-          <View
-            class="flex-row items-center"
-            style={{ gap: 10, flexWrap: "wrap" }}
-          >
-            <ThemeSwitcher />
+
+          <View class="flex-row items-center" style={{ gap: 8 }}>
+            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+              {authSession()?.username ?? ""}
+            </Text>
             <Button
               testID="btn-logout"
               disabled={authBusy()}
-              onPress={() => {
-                void logout();
-              }}
-              class="px-3.5 py-2 rounded-lg bg-secondary border border-border active:opacity-80"
-            >
-              <Text
-                class="text-foreground"
-                style={{ fontSize: 13, fontWeight: 600 }}
-              >
-                {authBusy() ? "退出中…" : "退出登录"}
-              </Text>
-            </Button>
-          </View>
-        </View>
-
-        {authSession()?.readOnly ? (
-          <View
-            testID="readonly-banner"
-            class="rounded-xl bg-accent border border-border px-4 py-3"
-          >
-            <Text
-              class="text-accent-foreground"
-              style={{ fontSize: 13, fontWeight: 600 }}
-            >
-              只读模式（read 令牌）
-            </Text>
-            <Text
-              class="text-foreground"
-              style={{ fontSize: 12, marginTop: 4 }}
-            >
-              当前会话仅可浏览书库与阅读文档，进度同步、批注写入与文件上传功能已自动禁用。
-            </Text>
-          </View>
-        ) : null}
-
-        <View
-          testID="session-card"
-          class="bg-card border border-border rounded-2xl p-5"
-          style={{ gap: 10 }}
-        >
-          <Text
-            class="text-foreground"
-            style={{ fontSize: 15, fontWeight: 700 }}
-          >
-            已连接会话
-          </Text>
-          <View style={{ gap: 6 }}>
-            <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-              {`服务器：${authSession()?.serverUrl ?? ""}`}
-            </Text>
-            <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-              {`账号：${authSession()?.username ?? ""}`}
-            </Text>
-            <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-              {`令牌权限：${formatScopeLabel(authSession()?.scope ?? "full")}`}
-            </Text>
-            {authSession()?.tokenName ? (
-              <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-                {`令牌名称：${authSession()?.tokenName}`}
-              </Text>
-            ) : null}
-            <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-              {`AI 能力：${
-                authSession()?.features.ai
-                  ? authSession()?.features.aiVision
-                    ? "已启用（含 Vision）"
-                    : "已启用（纯文本）"
-                  : "未配置"
-              }`}
-            </Text>
-          </View>
-        </View>
-
-        <View
-          testID="library-probe-card"
-          class="bg-card border border-border rounded-2xl p-5"
-          style={{ gap: 12 }}
-        >
-          <View class="flex-row items-center justify-between">
-            <Text
-              class="text-foreground"
-              style={{ fontSize: 15, fontWeight: 700 }}
-            >
-              书库连通性（GET /api/tree）
-            </Text>
-            <Button
-              testID="btn-refresh-tree"
-              onPress={() => {
-                tree.refetch();
-              }}
+              onPress={() => void handleLogout()}
               class="px-3 py-1.5 rounded-lg bg-secondary border border-border"
             >
               <Text class="text-foreground" style={{ fontSize: 12 }}>
-                刷新
+                退出登录
               </Text>
             </Button>
           </View>
-
-          {tree.loading() && !tree() ? (
-            <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-              正在读取根目录…
-            </Text>
-          ) : tree.error() ? (
-            <View class="rounded-lg bg-danger-soft border border-danger-border px-3 py-2">
-              <Text class="text-destructive" style={{ fontSize: 13 }}>
-                {formatTreeError(tree.error())}
-              </Text>
-            </View>
-          ) : tree() ? (
-            <View style={{ gap: 8 }}>
-              <Text class="text-foreground" style={{ fontSize: 13 }}>
-                {`已读取根目录：${tree()!.folders.length} 个文件夹，${tree()!.files.length} 个文件`}
-              </Text>
-              {tree()!.folders.slice(0, 5).map((folder) => (
-                <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                  {`📁 ${folder.name}`}
-                </Text>
-              ))}
-              {tree()!.files.slice(0, 5).map((file) => (
-                <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                  {`📄 ${file.name}`}
-                </Text>
-              ))}
-            </View>
-          ) : null}
         </View>
+      ) : null}
+
+      {/* Main Content */}
+      <View class="flex-1">
+        {activeRoute() === "reader" ? (
+          <ReaderScreen {...(props.readerProps ?? {})} />
+        ) : activeRoute() === "clips" ? (
+          props.renderClipsScreen ? (
+            (props.renderClipsScreen() as any)
+          ) : (
+            <View class="flex-1 items-center justify-center p-8">
+              <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
+                剪藏库加载中…
+              </Text>
+            </View>
+          )
+        ) : activeRoute() === "annotations" ? (
+          props.renderAnnotationsScreen ? (
+            (props.renderAnnotationsScreen() as any)
+          ) : (
+            <View class="flex-1 items-center justify-center p-8">
+              <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
+                摘录库加载中…
+              </Text>
+            </View>
+          )
+        ) : (
+          <BookshelfScreen />
+        )}
       </View>
-    </Scroll>
+
+      {/* Mobile Bottom TabBar (hidden inside Reader) */}
+      {!isDesktop() && activeRoute() !== "reader" ? (
+        <View
+          testID="mobile-tabbar"
+          class="flex-row items-center justify-around bg-card border-t border-border py-2 px-2"
+        >
+          {TABS.map((tab) => (
+            <Button
+              testID={tab.testID}
+              selected={activeRoute() === tab.id}
+              onPress={() => navigateToTab(tab.id)}
+              class={
+                activeRoute() === tab.id
+                  ? "flex-1 items-center py-1.5 rounded-lg bg-accent"
+                  : "flex-1 items-center py-1.5 rounded-lg"
+              }
+            >
+              <Text
+                class={
+                  activeRoute() === tab.id
+                    ? "text-accent-foreground"
+                    : "text-muted-foreground"
+                }
+                style={{
+                  fontSize: 13,
+                  fontWeight: activeRoute() === tab.id ? 600 : 400,
+                }}
+              >
+                {tab.label}
+              </Text>
+            </Button>
+          ))}
+        </View>
+      ) : null}
+
+      <SettingsSheet />
+      {props.renderUploadSheet ? (props.renderUploadSheet() as any) : null}
+    </View>
   );
 }
