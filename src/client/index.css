@@ -1041,10 +1041,10 @@ input {
   transition: transform 80ms linear;
 }
 .back-to-top-btn {
-  position: fixed;
+  position: absolute;
   right: 24px;
   bottom: 24px;
-  z-index: 35;
+  z-index: 15;
   display: inline-flex;
   align-items: center;
   justify-content: center;
