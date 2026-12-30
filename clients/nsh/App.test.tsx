@@ -509,6 +509,9 @@ describe("M2 + M3 feature integration (bilingual, clips, annotations, AI SSE, up
 
     await app.waitFor("id:book-card-raft.md");
     await app.press("id:book-card-raft.md");
+    await app.waitFor("id:btn-toggle-translate");
+    expect(app.shows("id:translation-bar")).toBe(false);
+    await app.press("id:btn-toggle-translate");
     await app.waitFor("id:translation-bar");
 
     // Switch to bilingual mode -> triggers /api/translations/batch and displays translations

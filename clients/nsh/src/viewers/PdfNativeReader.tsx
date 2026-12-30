@@ -175,7 +175,11 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
   effect(() => {
     const path = currentDocPath();
     if (path && path.toLowerCase().endsWith(".pdf")) {
-      void loadPdfDocument(path);
+      queueMicrotask(() => {
+        if (currentDocPath() === path) {
+          void loadPdfDocument(path);
+        }
+      });
     }
   });
 

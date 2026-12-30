@@ -1,5 +1,5 @@
 import { Scroll, Text, View, type ScrollRef } from "nsh";
-import { Button, Card, CardContent, Separator } from "shadcn-nsh";
+import { Button, Separator } from "shadcn-nsh";
 import { readingFontSize, readingMaxWidth } from "../stores/prefsStore";
 import {
   docRawText,
@@ -77,40 +77,36 @@ export function PlainTextReader(props: PlainTextReaderProps) {
           maybeRestore();
         }}
       >
-        <Card>
-          <CardContent style={{ paddingVertical: 18 }}>
-            <View
-              selectable={true}
-              onSelectionChange={(e) => {
-                if (e.dragging || !e.text.trim()) return;
-                const full = docRawText();
-                const start =
-                  typeof e.start === "number" ? e.start : full.indexOf(e.text);
-                if (start >= 0) {
-                  props.onTextSelected?.({
-                    blockAnchor: "text",
-                    text: e.text,
-                    startOffset: start,
-                    endOffset: start + e.text.length,
-                    fullText: full,
-                  });
-                }
-              }}
-            >
-              <Text
-                testID="plaintext-body"
-                class="text-foreground"
-                style={{
-                  fontSize: Math.max(13, readingFontSize() - 1),
-                  lineHeight: Math.round(readingFontSize() * 1.68),
-                  fontFamily: "monospace",
-                }}
-              >
-                {docRawText()}
-              </Text>
-            </View>
-          </CardContent>
-        </Card>
+        <View
+          selectable={true}
+          onSelectionChange={(e) => {
+            if (e.dragging || !e.text.trim()) return;
+            const full = docRawText();
+            const start =
+              typeof e.start === "number" ? e.start : full.indexOf(e.text);
+            if (start >= 0) {
+              props.onTextSelected?.({
+                blockAnchor: "text",
+                text: e.text,
+                startOffset: start,
+                endOffset: start + e.text.length,
+                fullText: full,
+              });
+            }
+          }}
+        >
+          <Text
+            testID="plaintext-body"
+            class="text-foreground"
+            style={{
+              fontSize: Math.max(13, readingFontSize() - 1),
+              lineHeight: Math.round(readingFontSize() * 1.72),
+              fontFamily: "monospace",
+            }}
+          >
+            {docRawText()}
+          </Text>
+        </View>
 
         <Separator />
 

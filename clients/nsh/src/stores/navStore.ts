@@ -12,6 +12,7 @@ export const settingsOpen = signal<boolean>(false);
 export const uploadOpen = signal<boolean>(false);
 export const askOpen = signal<boolean>(false);
 export const annotationsDrawerOpen = signal<boolean>(false);
+export const translationBarOpen = signal<boolean>(false);
 
 /** Desktop layout threshold (>= 840 pt width: three-pane workspace; < 840 pt: mobile stack + sheets). */
 export const isDesktop = computed(() => windowSize().width >= 840);
@@ -22,6 +23,7 @@ export function navigateToTab(tab: PrimaryTab): void {
   tocOpen.set(false);
   askOpen.set(false);
   annotationsDrawerOpen.set(false);
+  translationBarOpen.set(false);
 }
 
 export function navigateToReader(): void {
@@ -33,4 +35,5 @@ export function navigateBackFromReader(): void {
   tocOpen.set(false);
   askOpen.set(false);
   annotationsDrawerOpen.set(false);
+  translationBarOpen.set(false);
 }

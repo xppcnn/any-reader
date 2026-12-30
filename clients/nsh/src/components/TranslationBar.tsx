@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Icon,
+  IconButton,
   SegmentedControl,
   SegmentedControlItem,
   Spinner,
@@ -14,6 +15,7 @@ import {
 } from "../../../../src/shared/translation";
 import type { AstTranslatableSegment } from "../markdown/parser";
 import { authSession } from "../stores/authStore";
+import { translationBarOpen } from "../stores/navStore";
 import { readingFontSize } from "../stores/prefsStore";
 import { currentDocPath, docParsedMd } from "../stores/readerStore";
 import {
@@ -92,7 +94,7 @@ export function TranslationBar() {
                 testID="tr-mode-translated"
                 value="translated"
               >
-                译文
+                仅译文
               </SegmentedControlItem>
             </SegmentedControl>
 
@@ -154,8 +156,26 @@ export function TranslationBar() {
                   重译
                 </Button>
               ) : null}
+
+              <IconButton
+                testID="btn-close-tr-bar"
+                accessibilityLabel="收起翻译条"
+                variant="ghost"
+                size="sm"
+                icon={IconX}
+                onPress={() => translationBarOpen.set(false)}
+              />
             </View>
-          ) : null}
+          ) : (
+            <IconButton
+              testID="btn-close-tr-bar"
+              accessibilityLabel="收起翻译条"
+              variant="ghost"
+              size="sm"
+              icon={IconX}
+              onPress={() => translationBarOpen.set(false)}
+            />
+          )}
 
           {translationError() ? (
             <Text class="text-destructive" style={{ fontSize: 11 }}>

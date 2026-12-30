@@ -100,12 +100,23 @@ function AnnotationItemCard(props: { annotation: Annotation }) {
           </View>
         </View>
 
-        <Text
-          class="text-foreground border-l-2 border-primary pl-2.5"
-          style={{ fontSize: 13, lineHeight: 20 }}
-        >
-          {props.annotation.quote || props.annotation.assetKey}
-        </Text>
+        <View class="flex-row items-stretch" style={{ gap: 8 }}>
+          <View
+            style={{
+              width: 2.5,
+              borderRadius: 2,
+              marginVertical: 2,
+              backgroundColor:
+                COLOR_DOT[props.annotation.color] ?? "#e6b84c",
+            }}
+          />
+          <Text
+            class="text-foreground flex-1"
+            style={{ fontSize: 13, lineHeight: 20 }}
+          >
+            {props.annotation.quote || props.annotation.assetKey}
+          </Text>
+        </View>
 
         {props.annotation.note && !editing() ? (
           <Text class="text-muted-foreground" style={{ fontSize: 12 }}>

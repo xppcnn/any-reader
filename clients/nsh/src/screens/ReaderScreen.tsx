@@ -28,7 +28,9 @@ import {
   settingsOpen,
   sidebarOpen,
   tocOpen,
+  translationBarOpen,
 } from "../stores/navStore";
+import { translationMode } from "../stores/translationStore";
 import {
   currentDocPath,
   currentViewerKind,
@@ -45,6 +47,7 @@ import {
   IconArrowLeft,
   IconFileText,
   IconHighlighter,
+  IconLanguages,
   IconListTree,
   IconPanelLeft,
   IconRefreshCw,
@@ -96,7 +99,15 @@ function TocContent(props: { onJump?: () => void }) {
               alignItems: "flex-start",
             }}
           >
-            <Text class="text-foreground" style={{ fontSize: 13 }}>
+            <Text
+              class="text-foreground w-full"
+              style={{
+                fontSize: 13,
+                minWidth: 0,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
               {item.text}
             </Text>
           </Pressable>
@@ -122,7 +133,10 @@ export function ReaderScreen(props: ReaderScreenProps) {
         class="flex-row items-center justify-between bg-card border-b border-border px-3 py-2"
         style={{ gap: 8 }}
       >
-        <View class="flex-row items-center flex-1" style={{ gap: 6 }}>
+        <View
+          class="flex-row items-center flex-1"
+          style={{ gap: 6, minWidth: 0 }}
+        >
           <Button
             testID="btn-reader-back"
             variant="ghost"
@@ -148,17 +162,34 @@ export function ReaderScreen(props: ReaderScreenProps) {
 
           <Separator orientation="vertical" style={{ height: 18 }} />
 
-          <View class="flex-1 flex-row items-center" style={{ gap: 8 }}>
-            <View class="flex-1">
+          <View
+            class="flex-1 flex-row items-center"
+            style={{ gap: 8, minWidth: 0 }}
+          >
+            <View class="flex-1" style={{ minWidth: 0 }}>
               <Text
                 testID="reader-title"
                 class="text-foreground"
-                style={{ fontSize: 14, fontWeight: 600 }}
+                style={{
+                  fontSize: 14,
+                  fontWeight: 600,
+                  minWidth: 0,
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis",
+                }}
               >
                 {crumb().fileName || "未命名文档"}
               </Text>
               {crumb().bookName ? (
-                <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                <Text
+                  class="text-muted-foreground"
+                  style={{
+                    fontSize: 11,
+                    minWidth: 0,
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                  }}
+                >
                   {crumb().bookName}
                 </Text>
               ) : null}
@@ -172,6 +203,23 @@ export function ReaderScreen(props: ReaderScreenProps) {
         </View>
 
         <View class="flex-row items-center" style={{ gap: 6 }}>
+          {currentViewerKind() === "markdown" &&
+          (docParsedMd()?.segments.length ?? 0) > 0 ? (
+            <Button
+              testID="btn-toggle-translate"
+              variant={
+                translationBarOpen() || translationMode() !== "original"
+                  ? "secondary"
+                  : "ghost"
+              }
+              size="sm"
+              icon={IconLanguages}
+              onPress={() => translationBarOpen.update((v) => !v)}
+            >
+              翻译
+            </Button>
+          ) : null}
+
           {currentViewerKind() === "markdown" ? (
             <Button
               testID="btn-toggle-toc"
@@ -218,8 +266,10 @@ export function ReaderScreen(props: ReaderScreenProps) {
         </View>
       </View>
 
-      {/* Bilingual Translation Bar */}
-      {currentViewerKind() === "markdown" && props.renderTranslationBar
+      {/* Bilingual Translation Bar (collapsed by default, toggled via 翻译 button) */}
+      {currentViewerKind() === "markdown" &&
+      translationBarOpen() &&
+      props.renderTranslationBar
         ? (props.renderTranslationBar() as any)
         : null}
 

@@ -153,7 +153,7 @@ export function AnnotationsScreen() {
                   >
                     <View
                       class="flex-row items-center flex-1"
-                      style={{ gap: 6 }}
+                      style={{ gap: 6, minWidth: 0 }}
                     >
                       <View
                         style={{
@@ -165,7 +165,12 @@ export function AnnotationsScreen() {
                       />
                       <Text
                         class="text-muted-foreground flex-1"
-                        style={{ fontSize: 12 }}
+                        style={{
+                          fontSize: 12,
+                          minWidth: 0,
+                          numberOfLines: 1,
+                          textOverflow: "ellipsis",
+                        }}
                       >
                         {`${ann.docPath} · ${formatRelativeTime(ann.updatedAt)}`}
                       </Text>
@@ -197,12 +202,22 @@ export function AnnotationsScreen() {
                     </View>
                   </View>
 
-                  <Text
-                    class="text-foreground border-l-2 border-primary pl-3"
-                    style={{ fontSize: 14, lineHeight: 22 }}
-                  >
-                    {ann.quote || ann.assetKey}
-                  </Text>
+                  <View class="flex-row items-stretch" style={{ gap: 10 }}>
+                    <View
+                      style={{
+                        width: 2.5,
+                        borderRadius: 2,
+                        marginVertical: 2,
+                        backgroundColor: COLOR_DOT[ann.color] ?? "#e6b84c",
+                      }}
+                    />
+                    <Text
+                      class="text-foreground flex-1"
+                      style={{ fontSize: 14, lineHeight: 22 }}
+                    >
+                      {ann.quote || ann.assetKey}
+                    </Text>
+                  </View>
 
                   {ann.note ? (
                     <Text class="text-muted-foreground" style={{ fontSize: 13 }}>

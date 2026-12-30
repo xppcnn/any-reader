@@ -83,14 +83,22 @@ function sourceBadge(url: string): string {
 
 function ClipCard(props: { clip: ClipRecord }) {
   const editingTags = signal(false);
+  const confirmDelete = signal(false);
   const tagDraft = signal((props.clip.tags ?? []).join(", "));
   const canWrite = () => !authSession()?.readOnly;
+
+  const progressBadge = () => {
+    const frac = props.clip.progress?.fraction ?? 0;
+    if (frac >= 0.98) return { label: "已读完", tone: "success" as const };
+    if (frac > 0) return { label: `已读 ${Math.round(frac * 100)}%`, tone: "info" as const };
+    return null;
+  };
 
   return (
     <Card testID={`clip-card-${props.clip.id}`}>
       <CardContent style={{ gap: 10, paddingVertical: 14 }}>
         <View class="flex-row items-start justify-between" style={{ gap: 12 }}>
-          <View class="flex-1" style={{ gap: 4 }}>
+          <View class="flex-1" style={{ gap: 4, minWidth: 0 }}>
             <View
               class="flex-row items-center"
               style={{ gap: 6, flexWrap: "wrap" }}
@@ -101,17 +109,36 @@ function ClipCard(props: { clip: ClipRecord }) {
               <Badge size="sm" tone={statusTone(props.clip.status)}>
                 {STATUS_LABEL[props.clip.status] ?? props.clip.status}
               </Badge>
+              {progressBadge() ? (
+                <Badge size="sm" tone={progressBadge()!.tone} variant="outline">
+                  {progressBadge()!.label}
+                </Badge>
+              ) : null}
               <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
                 {formatRelativeTime(props.clip.updatedAt)}
               </Text>
             </View>
             <Text
               class="text-foreground"
-              style={{ fontSize: 15, fontWeight: 600 }}
+              style={{
+                fontSize: 15,
+                fontWeight: 600,
+                minWidth: 0,
+                numberOfLines: 2,
+                textOverflow: "ellipsis",
+              }}
             >
               {props.clip.title || props.clip.sourceUrl}
             </Text>
-            <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+            <Text
+              class="text-muted-foreground"
+              style={{
+                fontSize: 11,
+                minWidth: 0,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
               {props.clip.sourceUrl}
             </Text>
           </View>
@@ -198,14 +225,36 @@ function ClipCard(props: { clip: ClipRecord }) {
           ) : null}
 
           {canWrite() ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={IconTrash}
-              onPress={() => void runClipAction(props.clip.id, "delete")}
-            >
-              删除
-            </Button>
+            confirmDelete() ? (
+              <View class="flex-row items-center" style={{ gap: 4 }}>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onPress={() => {
+                    confirmDelete.set(false);
+                    void runClipAction(props.clip.id, "delete");
+                  }}
+                >
+                  确认删除
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => confirmDelete.set(false)}
+                >
+                  取消
+                </Button>
+              </View>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={IconTrash}
+                onPress={() => confirmDelete.set(true)}
+              >
+                删除
+              </Button>
+            )
           ) : null}
         </View>
 

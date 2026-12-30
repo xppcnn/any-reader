@@ -34,16 +34,35 @@ import {
   updateReadingWidthPref,
 } from "../stores/prefsStore";
 import { IconLogOut, IconRefreshCw, IconTrash } from "../ui/icons";
+import { formatBytes } from "../utils/progress";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
+function readCacheStats(): { docs: number; images: number; totalBytes: number } {
+  const all = listOfflineDocs();
+  let docs = 0;
+  let images = 0;
+  let totalBytes = 0;
+  for (const item of all) {
+    totalBytes += item.size;
+    if (item.path.startsWith("__img__/")) images += 1;
+    else docs += 1;
+  }
+  return { docs, images, totalBytes };
+}
+
 export function SettingsSheet() {
-  const cachedCount = signal<number>(listOfflineDocs().length);
+  const cacheTick = signal(0);
+  const stats = () => {
+    void cacheTick();
+    void settingsOpen();
+    return readCacheStats();
+  };
 
   const handleClearOffline = () => {
     for (const doc of listOfflineDocs()) {
       removeOfflineDoc(doc.path);
     }
-    cachedCount.set(listOfflineDocs().length);
+    cacheTick.update((n) => n + 1);
   };
 
   return (
@@ -230,15 +249,15 @@ export function SettingsSheet() {
                   variant="ghost"
                   size="sm"
                   icon={IconRefreshCw}
-                  onPress={() => cachedCount.set(listOfflineDocs().length)}
+                  onPress={() => cacheTick.update((n) => n + 1)}
                 >
                   刷新
                 </Button>
               </View>
               <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                {`已缓存 ${cachedCount()} 篇文档，断网时自动切入离线阅读。`}
+                {`已缓存 ${stats().docs} 篇文档 · ${stats().images} 张图片（共 ${formatBytes(stats().totalBytes)}），断网时自动切入离线阅读。`}
               </Text>
-              {cachedCount() > 0 ? (
+              {stats().docs + stats().images > 0 ? (
                 <Button
                   testID="btn-clear-offline"
                   variant="outline"
