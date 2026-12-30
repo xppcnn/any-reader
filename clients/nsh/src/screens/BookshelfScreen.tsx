@@ -109,7 +109,58 @@ function BookCard(props: { book: ShelfBook }) {
 
   const badge = badgeForBook(props.book);
 
-  return (
+  return !isDesktop() ? (
+    <Pressable
+      testID={`book-card-${props.book.path}`}
+      onPress={() => {
+        void handleOpen();
+      }}
+      scale={0.99}
+      class="w-full rounded-xl bg-card border border-border px-3.5 py-3 flex-row items-center justify-between"
+      style={{ gap: 12 }}
+    >
+      <View
+        class="items-center justify-center rounded-xl bg-accent"
+        style={{ width: 40, height: 40 }}
+      >
+        <Icon
+          icon={iconForBook(props.book)}
+          size={18}
+          tint={
+            props.book.kind === "folder"
+              ? colors.primary
+              : colors.mutedForeground
+          }
+        />
+      </View>
+      <View class="flex-1" style={{ gap: 3, minWidth: 0 }}>
+        <Text
+          class="text-foreground"
+          style={{
+            fontSize: 15,
+            fontWeight: 600,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {props.book.title}
+        </Text>
+        <Text
+          class="text-muted-foreground"
+          style={{
+            fontSize: 12,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {meta()}
+        </Text>
+      </View>
+      <Badge size="sm" tone={badge.tone}>
+        {badge.label}
+      </Badge>
+    </Pressable>
+  ) : (
     <Pressable
       testID={`book-card-${props.book.path}`}
       onPress={() => {
@@ -118,7 +169,7 @@ function BookCard(props: { book: ShelfBook }) {
       scale={0.99}
       class="rounded-xl bg-card border border-border p-4 justify-between hover:bg-accent hover:border-foreground/20"
       style={{
-        width: isDesktop() ? 248 : "100%",
+        width: 248,
         gap: 12,
       }}
     >
@@ -248,16 +299,7 @@ export function BookshelfScreen() {
               >
                 设置
               </Button>
-            ) : (
-              <IconButton
-                testID="btn-open-settings"
-                accessibilityLabel="打开设置"
-                variant="outline"
-                size="sm"
-                icon={IconSettings}
-                onPress={() => settingsOpen.set(true)}
-              />
-            )}
+            ) : null}
           </View>
         </View>
 
@@ -291,7 +333,7 @@ export function BookshelfScreen() {
                 继续阅读
               </Text>
             </View>
-            <View class="flex-row" style={{ gap: 12, flexWrap: "wrap" }}>
+            <View class="flex-row" style={{ gap: isDesktop() ? 12 : 10, flexWrap: "wrap" }}>
               {recentDocs().map((entry) => {
                 const crumb = bookCrumb(entry.path);
                 return (
@@ -299,18 +341,31 @@ export function BookshelfScreen() {
                     testID={`recent-doc-${entry.path}`}
                     onPress={() => void openDocument(entry.path)}
                     scale={0.99}
-                    class="rounded-xl bg-card border border-border p-4 justify-between hover:bg-accent hover:border-foreground/20"
-                    style={{ width: isDesktop() ? 248 : "100%", gap: 8 }}
+                    class={
+                      isDesktop()
+                        ? "rounded-xl bg-card border border-border p-4 justify-between hover:bg-accent hover:border-foreground/20"
+                        : "w-full rounded-xl bg-card border border-border px-3.5 py-3 justify-between"
+                    }
+                    style={{ width: isDesktop() ? 248 : "100%", gap: isDesktop() ? 8 : 5 }}
                   >
                     <Text
                       class="w-full text-foreground"
-                      style={{ fontSize: 14, fontWeight: 600 }}
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 600,
+                        numberOfLines: isDesktop() ? 2 : 1,
+                        textOverflow: "ellipsis",
+                      }}
                     >
                       {crumb.fileName}
                     </Text>
                     <Text
                       class="w-full text-muted-foreground"
-                      style={{ fontSize: 12 }}
+                      style={{
+                        fontSize: 12,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
                     >
                       {`${crumb.bookName ? `${crumb.bookName} · ` : ""}${progressText(entry)} · ${formatRelativeTime(entry.updatedAt)}`}
                     </Text>

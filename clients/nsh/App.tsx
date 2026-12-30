@@ -42,6 +42,7 @@ function DegradedScreen() {
     <View
       testID="degraded-banner"
       class="flex-1 bg-background items-center justify-center p-6"
+      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
       <Card style={{ width: "100%", maxWidth: 440 }}>
         <CardHeader>
@@ -140,7 +141,6 @@ function App() {
       style={{
         paddingTop: "env(safe-area-inset-top)",
         paddingRight: "env(safe-area-inset-right)",
-        paddingBottom: "env(safe-area-inset-bottom)",
         paddingLeft: "env(safe-area-inset-left)",
       }}
     >

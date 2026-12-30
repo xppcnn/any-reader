@@ -61,7 +61,10 @@ export function LoginScreen() {
   };
 
   return (
-    <View class="flex-1 bg-background">
+    <View
+      class="flex-1 bg-background"
+      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+    >
       {/* Quiet top corner bar with theme switcher */}
       <View
         class="w-full flex-row items-center justify-end px-5 py-3"

@@ -303,3 +303,20 @@ export const IconArrowUp: IconNode = [
 export const IconSquare: IconNode = [
   ["rect", { width: "14", height: "14", x: "5", y: "5", rx: "2" }],
 ];
+
+/** Converts a Lucide `IconNode` into a standalone optically balanced SVG document for `nsh/mobile` `<TabBar>` icons. */
+export function iconNodeToSvg(
+  node: IconNode,
+  options: { strokeWidth?: number } = {},
+): string {
+  const sw = options.strokeWidth ?? 1.65;
+  const inner = node
+    .map(([tag, attrs]) => {
+      const attrStr = Object.entries(attrs)
+        .map(([k, v]) => `${k}="${String(v)}"`)
+        .join(" ");
+      return `<${tag} ${attrStr}/>`;
+    })
+    .join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-1.5 -1.5 27 27" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+}
