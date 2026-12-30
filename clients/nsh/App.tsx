@@ -16,6 +16,7 @@ import {
 import { colors } from "shadcn-nsh/theme";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { ShellScreen } from "./src/screens/ShellScreen";
+import { registerImageDiskCacheHook } from "./src/services/imageLoader";
 import {
   decodeTextBytesNative,
   loadOfflineDoc,
@@ -102,7 +103,7 @@ function App() {
   // Apply Any Reader Warm Paper / Ink Night theme on shadcn-nsh
   applyAnyReaderTheme();
 
-  // Wire native Rust GB18030 decoder, SQLite offline cache, and URL-scheme clip handler
+  // Wire native Rust GB18030 decoder, SQLite offline cache, image disk cache, and URL-scheme clip handler
   registerTextDecoder(decodeTextBytesNative);
   registerOfflineDocHook({
     saveDoc(path, bytes, etag) {
@@ -110,6 +111,12 @@ function App() {
     },
     loadDoc(path) {
       return loadOfflineDoc(path).bytes;
+    },
+  });
+  registerImageDiskCacheHook({
+    saveImage(r2Key, bytes, etag) {
+      const saved = saveOfflineDoc(`__img__/${r2Key}`, bytes, etag);
+      return saved.ok && saved.filePath ? saved.filePath : null;
     },
   });
   registerClipUrlSchemeHandler();

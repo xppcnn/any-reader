@@ -1,8 +1,11 @@
 import { describe, expect, test } from "nsh/test";
+import { bookScopeFor } from "../src/components/SidebarTree";
 import { parseMarkdown, slugifyHeading } from "../src/markdown/parser";
 import {
   bytesToBase64,
   clearImageCache,
+  encodeImageBytesToUri,
+  registerImageDiskCacheHook,
   resolveImageSource,
 } from "../src/services/imageLoader";
 import { hashTranslationSource } from "../../../src/shared/translation";
@@ -160,9 +163,101 @@ describe("progress and imageLoader utilities", () => {
     );
   });
 
-  test("base64 encoder produces valid RFC4648 encoding", () => {
+  test("parses HTML <img>, parentheses in paths, titles, linked images, and consecutive images", () => {
+    const md = [
+      '![带括号](../assets/图 1 (100%).svg)',
+      "",
+      '<img src="../assets/图 1 (100%).svg" alt="HTML 图片" width="520" />',
+      "",
+      '![](https://static001.geekbang.org/infoq/8f/demo.png "诺兰的电影《记忆碎片》")',
+      "",
+      "[![封面](images/995629/cover.jpeg)](https://u.geekbang.org/subject/intro/1011642)",
+      "",
+      "![](images/985303/a.jpg)  ",
+      "![](images/985303/b.jpg)",
+      "",
+      "![](images/985721/c.jpg)![](images/985721/d.jpg)",
+    ].join("\n");
+
+    const parsed = parseMarkdown(md);
+    const images = parsed.blocks.filter((b) => b.kind === "image");
+    expect(images.length).toBe(8);
+
+    expect(images[0]).toMatchObject({
+      kind: "image",
+      alt: "带括号",
+      src: "../assets/图 1 (100%).svg",
+    });
+    expect(images[1]).toMatchObject({
+      kind: "image",
+      alt: "HTML 图片",
+      src: "../assets/图 1 (100%).svg",
+    });
+    expect(images[2]).toMatchObject({
+      kind: "image",
+      alt: "诺兰的电影《记忆碎片》",
+      src: "https://static001.geekbang.org/infoq/8f/demo.png",
+    });
+    expect(images[3]).toMatchObject({
+      kind: "image",
+      alt: "封面",
+      src: "images/995629/cover.jpeg",
+      href: "https://u.geekbang.org/subject/intro/1011642",
+    });
+    expect(images[4]).toMatchObject({ kind: "image", src: "images/985303/a.jpg" });
+    expect(images[5]).toMatchObject({ kind: "image", src: "images/985303/b.jpg" });
+    expect(images[6]).toMatchObject({ kind: "image", src: "images/985721/c.jpg" });
+    expect(images[7]).toMatchObject({ kind: "image", src: "images/985721/d.jpg" });
+  });
+
+  test("base64 encoder, SVG percent-encoding, disk cache file:// URI, and WeChat HTTPS upgrade", () => {
     clearImageCache();
     const bytes = new TextEncoder().encode("AnyReader");
     expect(bytesToBase64(bytes)).toBe("QW55UmVhZGVy");
+
+    expect(
+      resolveImageSource("http://mmbiz.qpic.cn/mmbiz_png/abc/640", "剪藏/a.md"),
+    ).toEqual({
+      kind: "direct",
+      uri: "https://mmbiz.qpic.cn/mmbiz_png/abc/640",
+    });
+
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    const svgUri = encodeImageBytesToUri("assets/raft.svg", svgBytes, "image/svg+xml");
+    expect(svgUri.startsWith("data:image/svg+xml,")).toBe(true);
+    expect(decodeURIComponent(svgUri.slice("data:image/svg+xml,".length))).toContain("<svg");
+
+    registerImageDiskCacheHook({
+      saveImage: (key) => `/tmp/cache/${key.replace(/\//g, "_")}`,
+    });
+    try {
+      const pngUri = encodeImageBytesToUri("assets/pic.png", new Uint8Array([137, 80, 78, 71]), "image/png");
+      expect(pngUri).toBe("file:///tmp/cache/assets_pic.png");
+    } finally {
+      registerImageDiskCacheHook(null);
+    }
+  });
+
+  test("bookScopeFor scopes sidebar strictly to the active book or single root file", () => {
+    expect(bookScopeFor(null)).toEqual({
+      prefix: "",
+      bookName: null,
+      singleFile: false,
+    });
+    expect(bookScopeFor("README.md")).toEqual({
+      prefix: "",
+      bookName: null,
+      singleFile: true,
+    });
+    expect(bookScopeFor("Agent设计模式之美/01｜范式之变.md")).toEqual({
+      prefix: "Agent设计模式之美/",
+      bookName: "Agent设计模式之美",
+      singleFile: false,
+    });
+    expect(bookScopeFor("读书笔记/数据密集型应用/第5章-复制.md")).toEqual({
+      prefix: "读书笔记/",
+      bookName: "读书笔记",
+      singleFile: false,
+    });
   });
 });

@@ -1,8 +1,25 @@
+import { upgradeKnownHttpsImage } from "../../../../src/shared/clips";
 import { contentTypeFor } from "../../../../src/shared/mime";
 import { isExternalUrl, resolveRelativeKey } from "../../../../src/shared/path";
 import { fetchFileBytes } from "./http";
 
 const MAX_CACHE_BYTES = 24 * 1024 * 1024; // 24 MB LRU memory budget
+
+export interface ImageDiskCacheHook {
+  saveImage(
+    r2Key: string,
+    bytes: Uint8Array,
+    etag: string | null,
+  ): string | null;
+  getCachedImagePath?(r2Key: string): string | null;
+}
+
+let diskCacheHook: ImageDiskCacheHook | null = null;
+export function registerImageDiskCacheHook(
+  hook: ImageDiskCacheHook | null,
+): void {
+  diskCacheHook = hook;
+}
 
 interface CacheEntry {
   dataUri: string;
@@ -81,8 +98,11 @@ export function resolveImageSource(
 ): { kind: "direct"; uri: string } | { kind: "r2"; key: string } | null {
   const trimmed = rawSrc.trim();
   if (!trimmed || trimmed.startsWith("#")) return null;
-  if (/^data:/i.test(trimmed) || isExternalUrl(trimmed)) {
+  if (/^data:/i.test(trimmed)) {
     return { kind: "direct", uri: trimmed };
+  }
+  if (isExternalUrl(trimmed)) {
+    return { kind: "direct", uri: upgradeKnownHttpsImage(trimmed) };
   }
   if (docPath) {
     const resolved = resolveRelativeKey(docPath, trimmed);
@@ -92,8 +112,39 @@ export function resolveImageSource(
 }
 
 /**
- * Loads a private R2 image using Bearer authentication and caches its data URI
- * inside a 24 MB LRU cache so native `<Image>` renders private assets seamlessly.
+ * Formats private image bytes into an NSH-compatible image URI:
+ * - SVG (`image/svg+xml`) uses percent-encoded `data:image/svg+xml,...` (matching NSH's native SVG loader).
+ * - Raster images prefer local `file://` disk cache when available (zero QuickJS base64 heap bloat),
+ *   falling back cleanly to `data:<mime>;base64,...`.
+ */
+export function encodeImageBytesToUri(
+  r2Key: string,
+  bytes: Uint8Array,
+  mime: string,
+  etag: string | null = null,
+): string {
+  if (mime === "image/svg+xml") {
+    const svgText = new TextDecoder("utf-8").decode(bytes);
+    return `data:image/svg+xml,${encodeURIComponent(svgText)}`;
+  }
+
+  if (diskCacheHook) {
+    try {
+      const filePath = diskCacheHook.saveImage(r2Key, bytes, etag);
+      if (filePath) {
+        return filePath.startsWith("file://") ? filePath : `file://${filePath}`;
+      }
+    } catch {
+      // Fall back to data URI if disk cache write fails
+    }
+  }
+
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
+}
+
+/**
+ * Loads a private R2 image using Bearer authentication and caches its URI
+ * inside a 24 MB LRU cache (+ optional disk cache) so native `<Image>` renders private assets seamlessly.
  */
 export async function loadPrivateImageUri(
   serverUrl: string,
@@ -114,7 +165,7 @@ export async function loadPrivateImageUri(
   if (pending) return pending;
 
   const task = (async () => {
-    const { bytes, contentType } = await fetchFileBytes(
+    const { bytes, contentType, etag } = await fetchFileBytes(
       serverUrl,
       token,
       r2Key,
@@ -124,9 +175,9 @@ export async function loadPrivateImageUri(
       contentType && contentType !== "application/octet-stream"
         ? contentType.split(";")[0]!.trim()
         : contentTypeFor(r2Key).split(";")[0]!.trim();
-    const dataUri = `data:${mime};base64,${bytesToBase64(bytes)}`;
-    cacheSet(cacheKey, dataUri, bytes.byteLength);
-    return dataUri;
+    const uri = encodeImageBytesToUri(r2Key, bytes, mime, etag);
+    cacheSet(cacheKey, uri, uri.startsWith("file://") ? 256 : bytes.byteLength);
+    return uri;
   })();
 
   inflight.set(cacheKey, task);

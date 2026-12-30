@@ -5,7 +5,6 @@ import {
   Badge,
   Button,
   Card,
-  CardContent,
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -115,47 +114,46 @@ function BookCard(props: { book: ShelfBook }) {
       onPress={() => {
         void handleOpen();
       }}
+      scale={0.99}
+      class="rounded-xl bg-card border border-border p-4 justify-between hover:bg-accent hover:border-foreground/20"
       style={{
         width: isDesktop() ? 248 : "100%",
+        gap: 12,
       }}
     >
-      <Card>
-        <CardContent style={{ gap: 10, paddingVertical: 14 }}>
-          <View
-            class="w-full flex-row items-center justify-between"
-            style={{ gap: 8 }}
-          >
-            <View
-              class="items-center justify-center rounded-lg bg-muted"
-              style={{ width: 32, height: 32 }}
-            >
-              <Icon
-                icon={iconForBook(props.book)}
-                size={16}
-                tint={
-                  props.book.kind === "folder"
-                    ? colors.primary
-                    : colors.mutedForeground
-                }
-              />
-            </View>
-            <Badge size="sm" tone={badge.tone}>
-              {badge.label}
-            </Badge>
-          </View>
-          <View style={{ gap: 4 }}>
-            <Text
-              class="text-foreground"
-              style={{ fontSize: 15, fontWeight: 600 }}
-            >
-              {props.book.title}
-            </Text>
-            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-              {meta()}
-            </Text>
-          </View>
-        </CardContent>
-      </Card>
+      <View
+        class="w-full flex-row items-center justify-between"
+        style={{ gap: 8 }}
+      >
+        <View
+          class="items-center justify-center rounded-lg bg-muted"
+          style={{ width: 32, height: 32 }}
+        >
+          <Icon
+            icon={iconForBook(props.book)}
+            size={16}
+            tint={
+              props.book.kind === "folder"
+                ? colors.primary
+                : colors.mutedForeground
+            }
+          />
+        </View>
+        <Badge size="sm" tone={badge.tone}>
+          {badge.label}
+        </Badge>
+      </View>
+      <View class="w-full" style={{ gap: 4 }}>
+        <Text
+          class="text-foreground"
+          style={{ fontSize: 15, fontWeight: 600 }}
+        >
+          {props.book.title}
+        </Text>
+        <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+          {meta()}
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -269,24 +267,22 @@ export function BookshelfScreen() {
                   <Pressable
                     testID={`recent-doc-${entry.path}`}
                     onPress={() => void openDocument(entry.path)}
-                    style={{ width: isDesktop() ? 248 : "100%" }}
+                    scale={0.99}
+                    class="rounded-xl bg-card border border-border p-4 justify-between hover:bg-accent hover:border-foreground/20"
+                    style={{ width: isDesktop() ? 248 : "100%", gap: 8 }}
                   >
-                    <Card>
-                      <CardContent style={{ gap: 6, paddingVertical: 12 }}>
-                        <Text
-                          class="text-foreground"
-                          style={{ fontSize: 14, fontWeight: 600 }}
-                        >
-                          {crumb.fileName}
-                        </Text>
-                        <Text
-                          class="text-muted-foreground"
-                          style={{ fontSize: 12 }}
-                        >
-                          {`${crumb.bookName ? `${crumb.bookName} · ` : ""}${progressText(entry)} · ${formatRelativeTime(entry.updatedAt)}`}
-                        </Text>
-                      </CardContent>
-                    </Card>
+                    <Text
+                      class="w-full text-foreground"
+                      style={{ fontSize: 14, fontWeight: 600 }}
+                    >
+                      {crumb.fileName}
+                    </Text>
+                    <Text
+                      class="w-full text-muted-foreground"
+                      style={{ fontSize: 12 }}
+                    >
+                      {`${crumb.bookName ? `${crumb.bookName} · ` : ""}${progressText(entry)} · ${formatRelativeTime(entry.updatedAt)}`}
+                    </Text>
                   </Pressable>
                 );
               })}

@@ -1,11 +1,15 @@
-import { signal, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import {
   Alert,
   AlertDescription,
   Button,
   Card,
   CardContent,
-  Input,
+  Icon,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupTextarea,
+  Pressable,
   Separator,
   Sheet,
   SheetContent,
@@ -34,18 +38,17 @@ import { authSession } from "../stores/authStore";
 import { askOpen, isDesktop } from "../stores/navStore";
 import {
   IconAlertCircle,
+  IconArrowUp,
   IconBookmark,
-  IconSend,
   IconSparkles,
+  IconSquare,
   IconTrash,
-  IconX,
 } from "../ui/icons";
 
-const QUICK_PROMPTS = [
-  "总结这部分的核心要点",
-  "用通俗的例子解释这个概念",
-  "有哪些容易忽略的前提或边界条件？",
-];
+const TEXT_PROMPTS = ["解释这段", "举个例子", "翻译", "提炼要点"];
+const IMAGE_PROMPTS = ["讲讲这张图", "按步骤拆解", "结合上下文解释", "提取图中文字"];
+const FULL_SUMMARY_LABEL = "总结全文";
+const FULL_SUMMARY_QUESTION = "请总结这篇文档的核心内容、关键观点与实用要点。";
 
 function contextSummary(): string {
   const ctx = askContext();
@@ -62,11 +65,24 @@ function contextSummary(): string {
 export function AskSheet() {
   const draft = signal("");
   const savedIdx = signal<number | null>(null);
+  const composerHeight = signal<number>(36);
+
+  const isDocOrFree = () => {
+    const t = askContext().targetType;
+    return t === "document" || t === "free";
+  };
+
+  const quickPrompts = () => {
+    const t = askContext().targetType;
+    if (t === "document" || t === "free") return [];
+    return t === "text" ? TEXT_PROMPTS : IMAGE_PROMPTS;
+  };
 
   const handleSend = () => {
     const q = draft().trim();
     if (!q || askStreaming()) return;
     draft.set("");
+    composerHeight.set(36);
     void sendAskQuestion(q);
   };
 
@@ -75,7 +91,7 @@ export function AskSheet() {
       <SheetContent
         side={isDesktop() ? "right" : "bottom"}
         accessibilityLabel="AI 伴读助手"
-        style={isDesktop() ? { width: 440, maxWidth: "94%" } : { maxHeight: "84%" }}
+        style={isDesktop() ? { width: 420, maxWidth: "94%" } : { maxHeight: "86%" }}
       >
         <SheetHeader
           action={
@@ -96,29 +112,11 @@ export function AskSheet() {
         </SheetHeader>
 
         <View testID="ask-sheet" style={{ gap: 12 }}>
-          {askTurns().length === 0 && !askStreaming() ? (
-            <View style={{ gap: 8 }}>
-              <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                快捷提问：
-              </Text>
-              {QUICK_PROMPTS.map((prompt) => (
-                <Button
-                  variant="outline"
-                  icon={IconSparkles}
-                  onPress={() => void sendAskQuestion(prompt)}
-                  style={{ width: "100%", justifyContent: "flex-start" }}
-                >
-                  {prompt}
-                </Button>
-              ))}
-            </View>
-          ) : null}
-
           {askTurns().map((turn, idx) => (
             <View style={{ gap: 8 }}>
               <View class="rounded-xl bg-accent px-3.5 py-2.5">
                 <Text
-                  class="text-primary"
+                  class="text-foreground"
                   style={{ fontSize: 13, fontWeight: 600 }}
                 >
                   {turn.question}
@@ -154,7 +152,7 @@ export function AskSheet() {
             <View style={{ gap: 8 }}>
               <View class="rounded-xl bg-accent px-3.5 py-2.5">
                 <Text
-                  class="text-primary"
+                  class="text-foreground"
                   style={{ fontSize: 13, fontWeight: 600 }}
                 >
                   {askStreamingQuestion()}
@@ -241,36 +239,129 @@ export function AskSheet() {
         </View>
 
         <SheetFooter>
-          <View class="w-full flex-row items-center" style={{ gap: 8 }}>
-            <Input
+          <InputGroup
+            class="w-full bg-background"
+            style={{
+              borderRadius: 20,
+              paddingTop: 8,
+              paddingBottom: 6,
+              paddingHorizontal: 10,
+            }}
+          >
+            <InputGroupTextarea
               testID="ask-input"
               value={draft()}
-              placeholder="输入你的问题…"
+              placeholder={isDocOrFree() ? "问点什么…" : "继续追问…"}
+              submitBehavior={isDesktop() ? "submit" : "newline"}
+              returnKeyType="send"
               onValueChange={(v) => draft.set(v)}
               onSubmit={handleSend}
-              style={{ flex: 1 }}
+              onContentSizeChange={(e) => {
+                const next = Math.min(
+                  120,
+                  Math.max(36, Math.round(e.size.height) + 6),
+                );
+                composerHeight.set(next);
+              }}
+              style={{
+                minHeight: 36,
+                height: composerHeight(),
+                maxHeight: 120,
+                paddingHorizontal: 4,
+                paddingVertical: 4,
+                fontSize: 14,
+              }}
             />
-            {askStreaming() ? (
-              <Button
-                testID="btn-ask-stop"
-                variant="destructive"
-                size="sm"
-                icon={IconX}
-                onPress={() => stopAskStream()}
+
+            <InputGroupAddon
+              align="block-end"
+              class="w-full flex-row items-center justify-between"
+              style={{
+                gap: 8,
+                paddingTop: 6,
+                paddingBottom: 2,
+                paddingHorizontal: 2,
+              }}
+            >
+              <Scroll
+                horizontal={true}
+                class="flex-1"
+                contentStyle={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                }}
               >
-                停止
-              </Button>
-            ) : (
-              <Button
-                testID="btn-ask-send"
-                size="sm"
-                icon={IconSend}
-                onPress={handleSend}
-              >
-                发送
-              </Button>
-            )}
-          </View>
+                {isDocOrFree() ? (
+                  <Pressable
+                    disabled={askStreaming()}
+                    onPress={() => void sendAskQuestion(FULL_SUMMARY_QUESTION)}
+                    class="flex-row items-center bg-accent rounded-full px-3 hover:border-primary/40 border border-transparent"
+                    style={{ height: 30, gap: 5 }}
+                  >
+                    <Icon icon={IconSparkles} size={13} tint={colors.primary} />
+                    <Text
+                      class="text-primary"
+                      style={{ fontSize: 12, fontWeight: 500 }}
+                    >
+                      {FULL_SUMMARY_LABEL}
+                    </Text>
+                  </Pressable>
+                ) : (
+                  quickPrompts().map((prompt) => (
+                    <Pressable
+                      disabled={askStreaming()}
+                      onPress={() => void sendAskQuestion(prompt)}
+                      class="flex-row items-center bg-card border border-border rounded-full px-3 hover:bg-accent"
+                      style={{ height: 30 }}
+                    >
+                      <Text
+                        class="text-muted-foreground"
+                        style={{ fontSize: 12, fontWeight: 500 }}
+                      >
+                        {prompt}
+                      </Text>
+                    </Pressable>
+                  ))
+                )}
+              </Scroll>
+
+              {askStreaming() ? (
+                <Pressable
+                  testID="btn-ask-stop"
+                  accessibilityLabel="停止生成"
+                  onPress={() => stopAskStream()}
+                  class="items-center justify-center rounded-full bg-destructive"
+                  style={{ width: 34, height: 34 }}
+                >
+                  <Icon icon={IconSquare} size={12} tint="#ffffff" fill={true} />
+                </Pressable>
+              ) : (
+                <Pressable
+                  testID="btn-ask-send"
+                  accessibilityLabel="发送"
+                  disabled={!draft().trim()}
+                  onPress={handleSend}
+                  class={
+                    draft().trim()
+                      ? "items-center justify-center rounded-full bg-primary"
+                      : "items-center justify-center rounded-full bg-muted"
+                  }
+                  style={{ width: 34, height: 34 }}
+                >
+                  <Icon
+                    icon={IconArrowUp}
+                    size={17}
+                    tint={
+                      draft().trim()
+                        ? colors.primaryForeground
+                        : colors.mutedForeground
+                    }
+                  />
+                </Pressable>
+              )}
+            </InputGroupAddon>
+          </InputGroup>
         </SheetFooter>
       </SheetContent>
     </Sheet>

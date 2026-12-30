@@ -294,3 +294,12 @@ export const IconExternalLink: IconNode = [
   ["path", { d: "M10 14 21 3" }],
   ["path", { d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" }],
 ];
+
+export const IconArrowUp: IconNode = [
+  ["path", { d: "m5 12 7-7 7 7" }],
+  ["path", { d: "M12 19V5" }],
+];
+
+export const IconSquare: IconNode = [
+  ["rect", { width: "14", height: "14", x: "5", y: "5", rx: "2" }],
+];

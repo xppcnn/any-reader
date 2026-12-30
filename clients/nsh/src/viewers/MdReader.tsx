@@ -22,6 +22,12 @@ import {
   CodeBlockHeader,
   CodeBlockTitle,
   Separator,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "shadcn-nsh";
 import { isExternalUrl, resolveRelativeKey } from "../../../../src/shared/path";
 import type { Annotation, AnnotationColor } from "../../../../src/shared/types";
@@ -455,13 +461,24 @@ export function MdReader(props: MdReaderProps) {
       case "paragraph": {
         const hideOrig = () =>
           Boolean(block.segment && props.shouldHideOriginal?.(block.segment));
+        const inlineImages = block.inlines.filter(
+          (n): n is Extract<InlineNode, { type: "image" }> =>
+            n.type === "image",
+        );
+        const textInlines =
+          inlineImages.length > 0
+            ? block.inlines.filter((n) => n.type !== "image")
+            : block.inlines;
+        const hasVisibleText = textInlines.some(
+          (n) => n.type !== "text" || n.text.trim().length > 0,
+        );
         return (
           <View
             testID={`md-block-${block.anchor}`}
             onLayout={recordLayout}
-            style={{ gap: 6 }}
+            style={{ gap: 8 }}
           >
-            {!hideOrig() ? (
+            {!hideOrig() && hasVisibleText ? (
               <View
                 selectable={true}
                 onSelectionChange={(e) =>
@@ -469,7 +486,7 @@ export function MdReader(props: MdReaderProps) {
                 }
               >
                 <RenderInlineRun
-                  inlines={block.inlines}
+                  inlines={textInlines}
                   fontSize={baseSize}
                   lineHeight={baseLine}
                   plainText={block.plainText}
@@ -477,6 +494,15 @@ export function MdReader(props: MdReaderProps) {
                 />
               </View>
             ) : null}
+            {inlineImages.map((img) => (
+              <AuthImage
+                src={img.src}
+                alt={img.alt}
+                href={img.href}
+                docPath={currentDocPath() ?? undefined}
+                onAskImage={props.onAskImage}
+              />
+            ))}
             {block.segment && props.renderTranslation
               ? (props.renderTranslation(block.segment) as any)
               : null}
@@ -490,6 +516,7 @@ export function MdReader(props: MdReaderProps) {
             <AuthImage
               src={block.src}
               alt={block.alt}
+              href={block.href}
               docPath={currentDocPath() ?? undefined}
               onAskImage={props.onAskImage}
             />
@@ -539,38 +566,40 @@ export function MdReader(props: MdReaderProps) {
           <View
             testID={`md-block-${block.anchor}`}
             onLayout={recordLayout}
-            class="rounded-r-xl bg-muted border-l-4 border-primary px-4 py-3"
-            style={{ gap: 8 }}
+            class="flex-row rounded-lg bg-muted overflow-hidden"
           >
-            {block.paragraphs.map((para) => {
-              const hideOrig = () =>
-                Boolean(
-                  para.segment && props.shouldHideOriginal?.(para.segment),
+            <View class="bg-primary" style={{ width: 3 }} />
+            <View class="flex-1 px-4 py-3" style={{ gap: 8 }}>
+              {block.paragraphs.map((para) => {
+                const hideOrig = () =>
+                  Boolean(
+                    para.segment && props.shouldHideOriginal?.(para.segment),
+                  );
+                return (
+                  <View style={{ gap: 5 }}>
+                    {!hideOrig() ? (
+                      <View
+                        selectable={true}
+                        onSelectionChange={(e) =>
+                          handleBlockSelection(block.anchor, para.plainText, e)
+                        }
+                      >
+                        <RenderInlineRun
+                          inlines={para.inlines}
+                          fontSize={baseSize}
+                          lineHeight={baseLine}
+                          plainText={para.plainText}
+                          annotations={anns()}
+                        />
+                      </View>
+                    ) : null}
+                    {para.segment && props.renderTranslation
+                      ? (props.renderTranslation(para.segment) as any)
+                      : null}
+                  </View>
                 );
-              return (
-                <View style={{ gap: 5 }}>
-                  {!hideOrig() ? (
-                    <View
-                      selectable={true}
-                      onSelectionChange={(e) =>
-                        handleBlockSelection(block.anchor, para.plainText, e)
-                      }
-                    >
-                      <RenderInlineRun
-                        inlines={para.inlines}
-                        fontSize={baseSize}
-                        lineHeight={baseLine}
-                        plainText={para.plainText}
-                        annotations={anns()}
-                      />
-                    </View>
-                  ) : null}
-                  {para.segment && props.renderTranslation
-                    ? (props.renderTranslation(para.segment) as any)
-                    : null}
-                </View>
-              );
-            })}
+              })}
+            </View>
           </View>
         );
 
@@ -633,58 +662,110 @@ export function MdReader(props: MdReaderProps) {
           </View>
         );
 
-      case "table":
+      case "table": {
+        const colCount = Math.max(
+          block.headers.length,
+          ...block.rows.map((r) => r.length),
+        );
+        if (colCount === 0) return null;
+
+        // Compute consistent per-column proportional weights from header + cell lengths
+        const colWeights: number[] = [];
+        for (let c = 0; c < colCount; c += 1) {
+          const headerLen = block.headers[c]?.plainText.length ?? 4;
+          let maxBodyLen = headerLen;
+          for (const row of block.rows) {
+            const len = row[c]?.plainText.length ?? 0;
+            if (len > maxBodyLen) maxBodyLen = len;
+          }
+          // Dampen extreme ratios so narrow columns stay readable while wide columns get room
+          const weight = Math.max(10, Math.min(48, Math.round(Math.sqrt(Math.max(1, maxBodyLen)) * 5)));
+          colWeights.push(weight);
+        }
+
+        const wideTable = colCount >= 5;
+        const colPx = colWeights.map((w) => Math.max(120, Math.min(280, w * 6)));
+        const cellSizeStyle = (colIndex: number) =>
+          wideTable
+            ? { width: colPx[colIndex]!, flexShrink: 0, alignItems: "flex-start" as const }
+            : { flex: colWeights[colIndex]!, flexBasis: 0, minWidth: 0, alignItems: "flex-start" as const };
+
+        const tableEl = (
+          <Table class="w-full">
+            <TableHeader>
+              <TableRow>
+                {Array.from({ length: colCount }, (_, c) => {
+                  const cell = block.headers[c];
+                  return (
+                    <TableHead
+                      class={c < colCount - 1 ? "border-r border-border" : undefined}
+                      style={{ ...cellSizeStyle(c), paddingVertical: 10, paddingHorizontal: 12 }}
+                    >
+                      {cell ? (
+                        <View class="w-full" style={{ gap: 4 }}>
+                          <RenderInlineRun
+                            inlines={cell.inlines}
+                            fontSize={Math.max(13, baseSize - 2)}
+                            lineHeight={20}
+                            fontWeight={600}
+                            plainText={cell.plainText}
+                          />
+                          {cell.segment && props.renderTranslation
+                            ? (props.renderTranslation(cell.segment) as any)
+                            : null}
+                        </View>
+                      ) : null}
+                    </TableHead>
+                  );
+                })}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {block.rows.map((row) => (
+                <TableRow>
+                  {Array.from({ length: colCount }, (_, c) => {
+                    const cell = row[c];
+                    return (
+                      <TableCell
+                        class={c < colCount - 1 ? "border-r border-border" : undefined}
+                        style={{ ...cellSizeStyle(c), paddingVertical: 10, paddingHorizontal: 12 }}
+                      >
+                        {cell ? (
+                          <View class="w-full" style={{ gap: 4 }}>
+                            <RenderInlineRun
+                              inlines={cell.inlines}
+                              fontSize={Math.max(13, baseSize - 2)}
+                              lineHeight={21}
+                              plainText={cell.plainText}
+                            />
+                            {cell.segment && props.renderTranslation
+                              ? (props.renderTranslation(cell.segment) as any)
+                              : null}
+                          </View>
+                        ) : null}
+                      </TableCell>
+                    );
+                  })}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        );
+
         return (
           <View
             testID={`md-block-${block.anchor}`}
             onLayout={recordLayout}
-            class="w-full rounded-xl border border-border overflow-hidden bg-card"
+            class="w-full"
           >
-            <Scroll horizontal={true}>
-              <View>
-                <View class="flex-row bg-muted border-b border-border">
-                  {block.headers.map((cell) => (
-                    <View
-                      class="px-3 py-2 border-r border-border"
-                      style={{ minWidth: 120 }}
-                    >
-                      <RenderInlineRun
-                        inlines={cell.inlines}
-                        fontSize={Math.max(13, baseSize - 2)}
-                        lineHeight={20}
-                        fontWeight={600}
-                        plainText={cell.plainText}
-                      />
-                      {cell.segment && props.renderTranslation
-                        ? (props.renderTranslation(cell.segment) as any)
-                        : null}
-                    </View>
-                  ))}
-                </View>
-                {block.rows.map((row) => (
-                  <View class="flex-row border-b border-border">
-                    {row.map((cell) => (
-                      <View
-                        class="px-3 py-2 border-r border-border"
-                        style={{ minWidth: 120 }}
-                      >
-                        <RenderInlineRun
-                          inlines={cell.inlines}
-                          fontSize={Math.max(13, baseSize - 2)}
-                          lineHeight={20}
-                          plainText={cell.plainText}
-                        />
-                        {cell.segment && props.renderTranslation
-                          ? (props.renderTranslation(cell.segment) as any)
-                          : null}
-                      </View>
-                    ))}
-                  </View>
-                ))}
-              </View>
-            </Scroll>
+            {wideTable ? (
+              <Scroll horizontal={true}>{tableEl}</Scroll>
+            ) : (
+              tableEl
+            )}
           </View>
         );
+      }
 
       case "hr":
         return (

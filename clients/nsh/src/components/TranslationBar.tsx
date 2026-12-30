@@ -175,19 +175,38 @@ export function TranslationSegmentView(props: {
   const translated = () => translationsByHash()[props.segment.hash];
   const status = () => segmentStatusByHash()[props.segment.hash] ?? "idle";
 
+  const isTranslatedOnly = () => mode() === "translated";
+  const showSideRule = () =>
+    mode() === "bilingual" &&
+    !props.segment.isHeading &&
+    props.segment.kind !== "table";
+
   return (
     <View>
       {mode() === "original" ? null : translated() ? (
         <View
           testID={`tr-seg-${props.segment.hash}`}
-          class="rounded-lg bg-accent px-3 py-2 border-l-2 border-primary"
+          class="flex-row items-stretch"
+          style={{ gap: showSideRule() ? 10 : 0 }}
         >
+          {showSideRule() ? (
+            <View
+              class="bg-border"
+              style={{ width: 2, borderRadius: 1, marginVertical: 3 }}
+            />
+          ) : null}
           <Text
-            class="text-foreground"
+            class={
+              isTranslatedOnly()
+                ? "text-foreground flex-1"
+                : "text-muted-foreground flex-1"
+            }
             style={{
-              fontSize: Math.max(14, readingFontSize() - 1),
-              lineHeight: Math.round(readingFontSize() * 1.68),
-              fontWeight: props.segment.isHeading ? 700 : 400,
+              fontSize: isTranslatedOnly()
+                ? readingFontSize()
+                : Math.max(14, Math.round(readingFontSize() * 0.94)),
+              lineHeight: Math.round(readingFontSize() * 1.76),
+              fontWeight: props.segment.isHeading ? 600 : 400,
             }}
           >
             {restoreTranslationPlaceholders(

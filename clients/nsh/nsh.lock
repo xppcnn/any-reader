@@ -12,7 +12,7 @@
       "version": "0.33.4",
       "source": "git+https://github.com/aningdev/shadcn-nsh",
       "commit": "3d34ef59e7e7b14e272b6821477ba8d124c0383d",
-      "dir": "github.com/aningdev/shadcn-nsh/0.33.4",
+      "dir": "github.com/aningdev/shadcn-nsh/3d34ef59e7e7b14e272b6821477ba8d124c0383d",
       "exports": {
         "shadcn-nsh": "packages/ui/index.ts",
         "shadcn-nsh/accordion": "packages/ui/accordion.tsx",

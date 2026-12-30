@@ -21,7 +21,7 @@ export type InlineNode =
   | { type: "code"; text: string }
   | { type: "math"; text: string }
   | { type: "link"; text: string; href: string }
-  | { type: "image"; alt: string; src: string };
+  | { type: "image"; alt: string; src: string; href?: string };
 
 export interface AstTranslatableSegment {
   id: string;
@@ -72,6 +72,7 @@ export type MdBlock =
       index: number;
       alt: string;
       src: string;
+      href?: string;
       plainText: string;
     }
   | {
@@ -169,6 +170,127 @@ function unwrapAngle(raw: string): string {
     return trimmed.slice(1, -1).trim();
   }
   return trimmed;
+}
+
+function decodeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+/**
+ * Parses a Markdown inline link/image destination starting right after `(`:
+ * supports balanced parentheses (e.g. `assets/图 1 (100%).svg`), `<...>` destinations,
+ * and optional `"title"` / `'title'` suffixes.
+ */
+function parseParenDestination(
+  raw: string,
+  openParenIndex: number,
+): { target: string; title: string; closeParenIndex: number } | null {
+  const len = raw.length;
+  let j = openParenIndex + 1;
+  while (j < len && (raw[j] === " " || raw[j] === "\t")) j += 1;
+  if (j >= len) return null;
+
+  let target = "";
+  if (raw[j] === "<") {
+    const closeAngle = raw.indexOf(">", j + 1);
+    if (closeAngle < 0) return null;
+    target = raw.slice(j + 1, closeAngle).trim();
+    j = closeAngle + 1;
+  } else {
+    let depth = 0;
+    let inQuote: string | null = null;
+    let closeParen = -1;
+    for (let k = j; k < len; k += 1) {
+      const c = raw[k]!;
+      if (c === "\\" && k + 1 < len) {
+        k += 1;
+        continue;
+      }
+      if (inQuote) {
+        if (c === inQuote) inQuote = null;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        inQuote = c;
+        continue;
+      }
+      if (c === "(") {
+        depth += 1;
+        continue;
+      }
+      if (c === ")") {
+        if (depth === 0) {
+          closeParen = k;
+          break;
+        }
+        depth -= 1;
+      }
+    }
+    if (closeParen < 0) return null;
+    const rawInside = raw.slice(j, closeParen).trim();
+    const titleMatch = /^(.*?)\s+(?:"([^"]*)"|'([^']*)')\s*$/.exec(rawInside);
+    if (titleMatch && titleMatch[1]!.trim()) {
+      return {
+        target: unwrapAngle(titleMatch[1]!.trim()),
+        title: (titleMatch[2] ?? titleMatch[3] ?? "").trim(),
+        closeParenIndex: closeParen,
+      };
+    }
+    return {
+      target: unwrapAngle(rawInside),
+      title: "",
+      closeParenIndex: closeParen,
+    };
+  }
+
+  // After `<...>`, parse optional title before `)`
+  let restStart = j;
+  while (restStart < len && (raw[restStart] === " " || raw[restStart] === "\t")) {
+    restStart += 1;
+  }
+  const closeParen = raw.indexOf(")", restStart);
+  if (closeParen < 0) return null;
+  const tail = raw.slice(restStart, closeParen).trim();
+  const titleMatch = /^(?:"([^"]*)"|'([^']*)')$/.exec(tail);
+  return {
+    target,
+    title: (titleMatch?.[1] ?? titleMatch?.[2] ?? "").trim(),
+    closeParenIndex: closeParen,
+  };
+}
+
+/** Parses an HTML `<img ...>` tag starting at `startIndex`. */
+function parseHtmlImgTag(
+  raw: string,
+  startIndex: number,
+): { src: string; alt: string; endIndex: number } | null {
+  if (raw[startIndex] !== "<") return null;
+  const slice = raw.slice(startIndex);
+  const tagMatch = /^<img\b([^>]*?)\/?\s*>/i.exec(slice);
+  if (!tagMatch) return null;
+  const attrs = tagMatch[1] ?? "";
+  const srcMatch =
+    /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
+  if (!srcMatch) return null;
+  const src = decodeHtmlAttr(
+    (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? "").trim(),
+  );
+  if (!src) return null;
+  const altMatch =
+    /\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
+  const alt = decodeHtmlAttr(
+    (altMatch?.[1] ?? altMatch?.[2] ?? altMatch?.[3] ?? "").trim(),
+  );
+  return {
+    src,
+    alt,
+    endIndex: startIndex + tagMatch[0].length,
+  };
 }
 
 /** Collects `[ref]: <url>` link/image reference definitions (including Clip image refs). */
@@ -270,24 +392,22 @@ export function parseInlines(
       }
     }
 
-    // Image: ![alt](src) or ![alt][ref]
+    // Image: ![alt](src "title") or ![alt][ref]
     if (ch === "!" && raw[i + 1] === "[") {
       const closeBracket = raw.indexOf("]", i + 2);
       if (closeBracket > i + 1) {
         const alt = raw.slice(i + 2, closeBracket);
         const after = raw[closeBracket + 1];
         if (after === "(") {
-          const closeParen = raw.indexOf(")", closeBracket + 2);
-          if (closeParen > closeBracket + 1) {
-            const rawTarget = raw.slice(closeBracket + 2, closeParen).trim();
-            const titleStripped = rawTarget.replace(/\s+"[^"]*"\s*$/, "");
+          const parsedDest = parseParenDestination(raw, closeBracket + 1);
+          if (parsedDest && parsedDest.target) {
             flushText();
             nodes.push({
               type: "image",
-              alt,
-              src: unwrapAngle(titleStripped),
+              alt: alt || parsedDest.title,
+              src: parsedDest.target,
             });
-            i = closeParen + 1;
+            i = parsedDest.closeParenIndex + 1;
             continue;
           }
         } else if (after === "[") {
@@ -310,6 +430,37 @@ export function parseInlines(
       }
     }
 
+    // Linked image: [![alt](src)](href)
+    if (ch === "[" && raw[i + 1] === "!" && raw[i + 2] === "[") {
+      const imgCloseBracket = raw.indexOf("]", i + 3);
+      if (imgCloseBracket > i + 2 && raw[imgCloseBracket + 1] === "(") {
+        const imgDest = parseParenDestination(raw, imgCloseBracket + 1);
+        if (
+          imgDest &&
+          imgDest.target &&
+          raw[imgDest.closeParenIndex + 1] === "]" &&
+          raw[imgDest.closeParenIndex + 2] === "("
+        ) {
+          const linkDest = parseParenDestination(
+            raw,
+            imgDest.closeParenIndex + 2,
+          );
+          if (linkDest && linkDest.target) {
+            const alt = raw.slice(i + 3, imgCloseBracket);
+            flushText();
+            nodes.push({
+              type: "image",
+              alt: alt || imgDest.title,
+              src: imgDest.target,
+              href: linkDest.target,
+            });
+            i = linkDest.closeParenIndex + 1;
+            continue;
+          }
+        }
+      }
+    }
+
     // Link: [label](href) or [label][ref]
     if (ch === "[") {
       const closeBracket = raw.indexOf("]", i + 1);
@@ -317,17 +468,15 @@ export function parseInlines(
         const label = raw.slice(i + 1, closeBracket);
         const after = raw[closeBracket + 1];
         if (after === "(") {
-          const closeParen = raw.indexOf(")", closeBracket + 2);
-          if (closeParen > closeBracket + 1) {
-            const rawTarget = raw.slice(closeBracket + 2, closeParen).trim();
-            const titleStripped = rawTarget.replace(/\s+"[^"]*"\s*$/, "");
+          const parsedDest = parseParenDestination(raw, closeBracket + 1);
+          if (parsedDest && parsedDest.target) {
             flushText();
             nodes.push({
               type: "link",
               text: label,
-              href: unwrapAngle(titleStripped),
+              href: parsedDest.target,
             });
-            i = closeParen + 1;
+            i = parsedDest.closeParenIndex + 1;
             continue;
           }
         } else if (after === "[") {
@@ -384,8 +533,19 @@ export function parseInlines(
       }
     }
 
-    // Autolink: <https://...>
+    // Inline HTML <img ...> or Autolink: <https://...>
     if (ch === "<") {
+      const htmlImg = parseHtmlImgTag(raw, i);
+      if (htmlImg) {
+        flushText();
+        nodes.push({
+          type: "image",
+          alt: htmlImg.alt,
+          src: htmlImg.src,
+        });
+        i = htmlImg.endIndex;
+        continue;
+      }
       const end = raw.indexOf(">", i + 1);
       if (end > i + 1) {
         const inner = raw.slice(i + 1, end);
@@ -803,20 +963,28 @@ export function parseMarkdown(markdown: string): ParsedMarkdown {
     const inlines = parseInlines(paraRaw, refs);
     const { anchor, index } = allocAnchor(null);
 
-    // Lift standalone image paragraph to an explicit `image` block for Bearer AuthImage
+    // Lift image-only paragraph (1 or more consecutive/same-line images) to explicit `image` blocks
     const nonEmptyInlines = inlines.filter(
       (n) => !(n.type === "text" && !n.text.trim()),
     );
-    if (nonEmptyInlines.length === 1 && nonEmptyInlines[0]!.type === "image") {
-      const img = nonEmptyInlines[0]!;
-      blocks.push({
-        kind: "image",
-        anchor,
-        index,
-        alt: img.alt,
-        src: img.src,
-        plainText: img.alt,
-      });
+    if (
+      nonEmptyInlines.length > 0 &&
+      nonEmptyInlines.every((n) => n.type === "image")
+    ) {
+      for (let imgIdx = 0; imgIdx < nonEmptyInlines.length; imgIdx += 1) {
+        const img = nonEmptyInlines[imgIdx]!;
+        if (img.type !== "image") continue;
+        const imgAnchor = imgIdx === 0 ? { anchor, index } : allocAnchor(null);
+        blocks.push({
+          kind: "image",
+          anchor: imgAnchor.anchor,
+          index: imgAnchor.index,
+          alt: img.alt,
+          src: img.src,
+          href: img.href,
+          plainText: img.alt,
+        });
+      }
       continue;
     }
 
