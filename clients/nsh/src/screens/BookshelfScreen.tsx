@@ -11,6 +11,7 @@ import {
   EmptyMedia,
   EmptyTitle,
   Icon,
+  IconButton,
   Input,
   Pressable,
   Separator,
@@ -163,12 +164,15 @@ export function BookshelfScreen() {
     <Scroll
       testID="bookshelf-screen"
       class="flex-1 bg-background"
-      contentStyle={{ padding: 24, alignItems: "center" }}
+      contentStyle={{
+        padding: isDesktop() ? 24 : 16,
+        alignItems: "center",
+      }}
     >
-      <View class="w-full" style={{ maxWidth: 1060, gap: 20 }}>
+      <View class="w-full" style={{ maxWidth: 1060, gap: 18 }}>
         {/* Header Row */}
         <View
-          class="flex-row items-center justify-between"
+          class="w-full flex-row items-center justify-between"
           style={{ gap: 12, flexWrap: "wrap" }}
         >
           <View style={{ gap: 2 }}>
@@ -185,7 +189,11 @@ export function BookshelfScreen() {
 
           <View
             class="flex-row items-center"
-            style={{ gap: 8, flexWrap: "wrap" }}
+            style={{
+              gap: 8,
+              flexWrap: "wrap",
+              maxWidth: "100%",
+            }}
           >
             <Button
               testID="btn-sort-toggle"
@@ -205,28 +213,51 @@ export function BookshelfScreen() {
                 icon={IconUpload}
                 onPress={() => uploadOpen.set(true)}
               >
-                上传文件
+                {isDesktop() ? "上传文件" : "上传"}
               </Button>
             ) : null}
-            <Button
-              testID="btn-refresh-shelf"
-              variant="outline"
-              size="sm"
-              icon={IconRefreshCw}
-              pending={libraryLoading()}
-              onPress={() => void refreshLibrary()}
-            >
-              刷新
-            </Button>
-            <Button
-              testID="btn-open-settings"
-              variant="outline"
-              size="sm"
-              icon={IconSettings}
-              onPress={() => settingsOpen.set(true)}
-            >
-              设置
-            </Button>
+            {isDesktop() ? (
+              <Button
+                testID="btn-refresh-shelf"
+                variant="outline"
+                size="sm"
+                icon={IconRefreshCw}
+                pending={libraryLoading()}
+                onPress={() => void refreshLibrary()}
+              >
+                刷新
+              </Button>
+            ) : (
+              <IconButton
+                testID="btn-refresh-shelf"
+                accessibilityLabel="刷新书库"
+                variant="outline"
+                size="sm"
+                icon={IconRefreshCw}
+                pending={libraryLoading()}
+                onPress={() => void refreshLibrary()}
+              />
+            )}
+            {isDesktop() ? (
+              <Button
+                testID="btn-open-settings"
+                variant="outline"
+                size="sm"
+                icon={IconSettings}
+                onPress={() => settingsOpen.set(true)}
+              >
+                设置
+              </Button>
+            ) : (
+              <IconButton
+                testID="btn-open-settings"
+                accessibilityLabel="打开设置"
+                variant="outline"
+                size="sm"
+                icon={IconSettings}
+                onPress={() => settingsOpen.set(true)}
+              />
+            )}
           </View>
         </View>
 

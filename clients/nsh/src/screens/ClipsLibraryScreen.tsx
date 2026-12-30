@@ -24,6 +24,7 @@ import {
   type ClipSourceKind,
 } from "../../../../src/shared/clips";
 import { authSession } from "../stores/authStore";
+import { isDesktop } from "../stores/navStore";
 import {
   clipsArchivedFilter,
   clipsCounts,
@@ -312,7 +313,7 @@ export function ClipsLibraryScreen() {
     <Scroll
       testID="clips-screen"
       class="flex-1 bg-background"
-      contentStyle={{ padding: 24, alignItems: "center" }}
+      contentStyle={{ padding: isDesktop() ? 24 : 16, alignItems: "center" }}
     >
       <View class="w-full" style={{ maxWidth: 980, gap: 16 }}>
         <View

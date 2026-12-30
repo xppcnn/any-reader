@@ -1,10 +1,13 @@
 import { signal, Text, View } from "nsh";
 import { DeviceInfo, KeychainStore } from "any-reader-nsh-native";
 import {
+  Alert,
+  AlertDescription,
   Badge,
   Button,
   Card,
   CardContent,
+  Progress,
   SegmentedControl,
   SegmentedControlItem,
   Separator,
@@ -33,7 +36,24 @@ import {
   updateHighlightColorPref,
   updateReadingWidthPref,
 } from "../stores/prefsStore";
-import { IconLogOut, IconRefreshCw, IconTrash } from "../ui/icons";
+import {
+  applyPackageUpdate,
+  applyShellUpdate,
+  availablePackage,
+  availableShellUpdate,
+  checkUpdates,
+  currentRuntimeSummary,
+  downloadPercent,
+  updaterError,
+  updaterStatus,
+} from "../stores/updaterStore";
+import {
+  IconAlertCircle,
+  IconLogOut,
+  IconRefreshCw,
+  IconSparkles,
+  IconTrash,
+} from "../ui/icons";
 import { formatBytes } from "../utils/progress";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
@@ -268,6 +288,123 @@ export function SettingsSheet() {
                   清空离线缓存
                 </Button>
               ) : null}
+            </CardContent>
+          </Card>
+
+          <Card testID="settings-ota-card">
+            <CardContent style={{ gap: 8, paddingVertical: 12 }}>
+              <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
+                <Text
+                  class="text-foreground"
+                  style={{ fontSize: 13, fontWeight: 600 }}
+                >
+                  应用更新（OTA 热更）
+                </Text>
+                <Badge
+                  size="sm"
+                  tone={
+                    updaterStatus() === "package_available" ||
+                    updaterStatus() === "shell_available"
+                      ? "info"
+                      : "neutral"
+                  }
+                >
+                  {`v${currentRuntimeSummary().version} · b${currentRuntimeSummary().build}`}
+                </Badge>
+              </View>
+
+              <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+                {`运行时：NSH ${currentRuntimeSummary().nshVersion}${currentRuntimeSummary().isHotPackage ? "（已应用热更包）" : ""} · 更新源：GitHub Releases`}
+              </Text>
+
+              {updaterStatus() === "downloading" ||
+              updaterStatus() === "applying" ? (
+                <View style={{ gap: 6 }}>
+                  <Progress value={downloadPercent()} />
+                  <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                    {updaterStatus() === "applying"
+                      ? "正在校验签名并应用更新…"
+                      : `正在下载更新包 ${downloadPercent()}%…`}
+                  </Text>
+                </View>
+              ) : null}
+
+              {updaterStatus() === "package_available" && availablePackage() ? (
+                <View style={{ gap: 8 }}>
+                  <Text
+                    class="text-primary"
+                    style={{ fontSize: 12, fontWeight: 600 }}
+                  >
+                    {`发现新热更包 v${availablePackage()!.version} (build ${availablePackage()!.build})${availablePackage()!.size ? ` · ${formatBytes(availablePackage()!.size!)}` : ""}`}
+                  </Text>
+                  {availablePackage()!.notes ? (
+                    <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+                      {availablePackage()!.notes!}
+                    </Text>
+                  ) : null}
+                  <Button
+                    testID="btn-apply-pkg-update"
+                    size="sm"
+                    icon={IconSparkles}
+                    onPress={() => void applyPackageUpdate()}
+                  >
+                    下载并热更新（免重装）
+                  </Button>
+                </View>
+              ) : updaterStatus() === "shell_available" &&
+                availableShellUpdate() ? (
+                <View style={{ gap: 8 }}>
+                  <Text
+                    class="text-primary"
+                    style={{ fontSize: 12, fontWeight: 600 }}
+                  >
+                    {`发现新版安装包 v${availableShellUpdate()!.version}`}
+                  </Text>
+                  {availableShellUpdate()!.notes ? (
+                    <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+                      {availableShellUpdate()!.notes!}
+                    </Text>
+                  ) : null}
+                  <Button
+                    testID="btn-apply-shell-update"
+                    size="sm"
+                    onPress={() => void applyShellUpdate()}
+                  >
+                    {availableShellUpdate()!.canInstall
+                      ? "下载并安装新版"
+                      : "前往 GitHub Releases 下载"}
+                  </Button>
+                </View>
+              ) : null}
+
+              {updaterStatus() === "up_to_date" ? (
+                <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+                  当前已是最新版本。
+                </Text>
+              ) : updaterStatus() === "dev_mode" ? (
+                <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+                  当前为本地开发模式，请打包正式 APK / .app 后体验线上 OTA 热更新。
+                </Text>
+              ) : updaterStatus() === "error" && updaterError() ? (
+                <Alert variant="destructive" icon={IconAlertCircle}>
+                  <AlertDescription>{updaterError()!}</AlertDescription>
+                </Alert>
+              ) : null}
+
+              <Button
+                testID="btn-check-update"
+                variant="outline"
+                size="sm"
+                icon={IconRefreshCw}
+                pending={updaterStatus() === "checking"}
+                disabled={
+                  updaterStatus() === "downloading" ||
+                  updaterStatus() === "applying"
+                }
+                onPress={() => void checkUpdates({ silent: false })}
+              >
+                {updaterStatus() === "checking" ? "正在检查更新…" : "检查更新"}
+              </Button>
             </CardContent>
           </Card>
 

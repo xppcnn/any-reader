@@ -3,7 +3,7 @@
 基于 `longbridge/nsh`（Native Shell v0.11.x，Rust + TSX 跨平台原生 UI 框架）在独立目录 `clients/nsh/` 构建全新的跨端原生客户端，覆盖桌面端与移动端；现有 Web 端、移动端网页与 Cloudflare Worker 后端（`src/client/`、`src/worker/`、`src/shared/`、`index.html`、`wrangler.jsonc` 等）严格保持只读零修改。
 
 - Design: `.artideck/artifacts/document/nsh-client-refactor/doc.xml`
-- Read: `adeck get --artifact document/nsh-client-refactor --detail --project-dir /Users/xppcnn/Code/vibe-coding/any-reader`
+- Read: `adeck get --artifact document/nsh-client-refactor --detail --project-dir .`
 - Boards: none
 - Approved: 2026-12-30
 

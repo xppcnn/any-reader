@@ -97,7 +97,7 @@ export async function loadTreePrefix(
 
 export async function refreshLibrary(): Promise<void> {
   const session = authSession();
-  if (!session) return;
+  if (!session || libraryLoading()) return;
   libraryLoading.set(true);
   libraryError.set(null);
   try {

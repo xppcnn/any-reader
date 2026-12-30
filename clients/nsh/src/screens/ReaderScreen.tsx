@@ -9,6 +9,7 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
+  IconButton,
   Pressable,
   Separator,
   Sheet,
@@ -130,41 +131,62 @@ export function ReaderScreen(props: ReaderScreenProps) {
     <View testID="reader-screen" class="flex-1 bg-background">
       {/* Top Reader Toolbar */}
       <View
-        class="flex-row items-center justify-between bg-card border-b border-border px-3 py-2"
-        style={{ gap: 8 }}
+        class="flex-row items-center justify-between bg-card border-b border-border px-2.5 py-2"
+        style={{ gap: 6 }}
       >
         <View
           class="flex-row items-center flex-1"
-          style={{ gap: 6, minWidth: 0 }}
+          style={{ gap: isDesktop() ? 6 : 2, minWidth: 0 }}
         >
-          <Button
-            testID="btn-reader-back"
-            variant="ghost"
-            size="sm"
-            icon={IconArrowLeft}
-            onPress={handleBack}
-          >
-            书架
-          </Button>
+          {isDesktop() ? (
+            <Button
+              testID="btn-reader-back"
+              variant="ghost"
+              size="sm"
+              icon={IconArrowLeft}
+              onPress={handleBack}
+            >
+              书架
+            </Button>
+          ) : (
+            <IconButton
+              testID="btn-reader-back"
+              accessibilityLabel="返回书架"
+              variant="ghost"
+              size="sm"
+              icon={IconArrowLeft}
+              onPress={handleBack}
+            />
+          )}
 
-          <Button
-            testID="btn-toggle-sidebar"
-            variant={isDesktop() && sidebarOpen() ? "secondary" : "ghost"}
-            size="sm"
-            icon={IconPanelLeft}
-            onPress={() => {
-              if (isDesktop()) sidebarOpen.update((v) => !v);
-              else mobileTreeOpen.update((v) => !v);
-            }}
-          >
-            目录
-          </Button>
+          {isDesktop() ? (
+            <Button
+              testID="btn-toggle-sidebar"
+              variant={sidebarOpen() ? "secondary" : "ghost"}
+              size="sm"
+              icon={IconPanelLeft}
+              onPress={() => sidebarOpen.update((v) => !v)}
+            >
+              目录
+            </Button>
+          ) : (
+            <IconButton
+              testID="btn-toggle-sidebar"
+              accessibilityLabel="打开目录"
+              variant={mobileTreeOpen() ? "secondary" : "ghost"}
+              size="sm"
+              icon={IconPanelLeft}
+              onPress={() => mobileTreeOpen.update((v) => !v)}
+            />
+          )}
 
-          <Separator orientation="vertical" style={{ height: 18 }} />
+          {isDesktop() ? (
+            <Separator orientation="vertical" style={{ height: 18 }} />
+          ) : null}
 
           <View
             class="flex-1 flex-row items-center"
-            style={{ gap: 8, minWidth: 0 }}
+            style={{ gap: 6, minWidth: 0 }}
           >
             <View class="flex-1" style={{ minWidth: 0 }}>
               <Text
@@ -194,7 +216,7 @@ export function ReaderScreen(props: ReaderScreenProps) {
                 </Text>
               ) : null}
             </View>
-            {docFromOfflineCache() ? (
+            {isDesktop() && docFromOfflineCache() ? (
               <Badge size="sm" tone="info">
                 离线缓存
               </Badge>
@@ -202,67 +224,129 @@ export function ReaderScreen(props: ReaderScreenProps) {
           </View>
         </View>
 
-        <View class="flex-row items-center" style={{ gap: 6 }}>
+        <View
+          class="flex-row items-center"
+          style={{ gap: isDesktop() ? 6 : 2 }}
+        >
           {currentViewerKind() === "markdown" &&
           (docParsedMd()?.segments.length ?? 0) > 0 ? (
-            <Button
-              testID="btn-toggle-translate"
-              variant={
-                translationBarOpen() || translationMode() !== "original"
-                  ? "secondary"
-                  : "ghost"
-              }
-              size="sm"
-              icon={IconLanguages}
-              onPress={() => translationBarOpen.update((v) => !v)}
-            >
-              翻译
-            </Button>
+            isDesktop() ? (
+              <Button
+                testID="btn-toggle-translate"
+                variant={
+                  translationBarOpen() || translationMode() !== "original"
+                    ? "secondary"
+                    : "ghost"
+                }
+                size="sm"
+                icon={IconLanguages}
+                onPress={() => translationBarOpen.update((v) => !v)}
+              >
+                翻译
+              </Button>
+            ) : (
+              <IconButton
+                testID="btn-toggle-translate"
+                accessibilityLabel="翻译控制条"
+                variant={
+                  translationBarOpen() || translationMode() !== "original"
+                    ? "secondary"
+                    : "ghost"
+                }
+                size="sm"
+                icon={IconLanguages}
+                onPress={() => translationBarOpen.update((v) => !v)}
+              />
+            )
           ) : null}
 
           {currentViewerKind() === "markdown" ? (
-            <Button
-              testID="btn-toggle-toc"
-              variant={tocOpen() ? "secondary" : "ghost"}
-              size="sm"
-              icon={IconListTree}
-              onPress={() => tocOpen.update((v) => !v)}
-            >
-              大纲
-            </Button>
+            isDesktop() ? (
+              <Button
+                testID="btn-toggle-toc"
+                variant={tocOpen() ? "secondary" : "ghost"}
+                size="sm"
+                icon={IconListTree}
+                onPress={() => tocOpen.update((v) => !v)}
+              >
+                大纲
+              </Button>
+            ) : (
+              <IconButton
+                testID="btn-toggle-toc"
+                accessibilityLabel="本文大纲"
+                variant={tocOpen() ? "secondary" : "ghost"}
+                size="sm"
+                icon={IconListTree}
+                onPress={() => tocOpen.update((v) => !v)}
+              />
+            )
           ) : null}
 
-          <Button
-            testID="btn-toggle-annotations"
-            variant={annotationsDrawerOpen() ? "secondary" : "ghost"}
-            size="sm"
-            icon={IconHighlighter}
-            onPress={() => annotationsDrawerOpen.update((v) => !v)}
-          >
-            摘录
-          </Button>
+          {isDesktop() ? (
+            <Button
+              testID="btn-toggle-annotations"
+              variant={annotationsDrawerOpen() ? "secondary" : "ghost"}
+              size="sm"
+              icon={IconHighlighter}
+              onPress={() => annotationsDrawerOpen.update((v) => !v)}
+            >
+              摘录
+            </Button>
+          ) : (
+            <IconButton
+              testID="btn-toggle-annotations"
+              accessibilityLabel="本文摘录"
+              variant={annotationsDrawerOpen() ? "secondary" : "ghost"}
+              size="sm"
+              icon={IconHighlighter}
+              onPress={() => annotationsDrawerOpen.update((v) => !v)}
+            />
+          )}
 
           {authSession()?.features.ai && !authSession()?.readOnly ? (
-            <Button
-              testID="btn-toggle-ask"
-              variant={askOpen() ? "default" : "outline"}
-              size="sm"
-              icon={IconSparkles}
-              onPress={() => askOpen.update((v) => !v)}
-            >
-              AI 伴读
-            </Button>
+            isDesktop() ? (
+              <Button
+                testID="btn-toggle-ask"
+                variant={askOpen() ? "default" : "outline"}
+                size="sm"
+                icon={IconSparkles}
+                onPress={() => askOpen.update((v) => !v)}
+              >
+                AI 伴读
+              </Button>
+            ) : (
+              <IconButton
+                testID="btn-toggle-ask"
+                accessibilityLabel="AI 伴读"
+                variant={askOpen() ? "secondary" : "ghost"}
+                size="sm"
+                icon={IconSparkles}
+                onPress={() => askOpen.update((v) => !v)}
+              />
+            )
           ) : null}
 
-          <Button
-            testID="btn-reader-settings"
-            variant="ghost"
-            size="sm"
-            icon={IconSettings}
-            onPress={() => settingsOpen.set(true)}
-          >
-            设置
-          </Button>
+          {isDesktop() ? (
+            <Button
+              testID="btn-reader-settings"
+              variant="ghost"
+              size="sm"
+              icon={IconSettings}
+              onPress={() => settingsOpen.set(true)}
+            >
+              设置
+            </Button>
+          ) : (
+            <IconButton
+              testID="btn-reader-settings"
+              accessibilityLabel="阅读设置"
+              variant="ghost"
+              size="sm"
+              icon={IconSettings}
+              onPress={() => settingsOpen.set(true)}
+            />
+          )}
         </View>
       </View>
 

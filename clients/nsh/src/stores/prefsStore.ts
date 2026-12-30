@@ -45,7 +45,9 @@ export async function initPrefs(): Promise<void> {
     loadHighlightColorPref(),
   ]);
   themePref.set(theme);
-  setColorScheme(theme);
+  if (theme !== "system") {
+    setColorScheme(theme);
+  }
   fontSizePref.set(fontSize);
   readingWidthPref.set(width);
   highlightColorPref.set(hlColor);

@@ -7,6 +7,20 @@
   "schemes": [
     "anyreader"
   ],
+  "updater": {
+    "github": "xppcnn/any-reader",
+    "publicKey": "LadfzrBUSEj/GiE8mVlr9vYLH5C28LZdBfL0y7gNSmk=",
+    "packages": {
+      "roots": [
+        "QRRzX7D/dmRn//pL/ekO4eIN5qFRL4rB8caVLh9yiTw="
+      ]
+    }
+  },
+  "android": {
+    "libraries": [
+      "vendor/pdfium-android-arm64/pdfium-arm64.aar"
+    ]
+  },
   "dependencies": {
     "any-reader-nsh-native": {
       "path": "ext/any-reader-nsh-native"

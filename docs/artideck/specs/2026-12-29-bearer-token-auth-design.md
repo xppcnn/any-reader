@@ -3,7 +3,7 @@
 为 `any-reader` 的 Cloudflare Worker API 增加基于 D1 哈希存储、可按设备独立吊销、支持最小权限分级（`clip` / `read` / `full`）的 `Authorization: Bearer` 鉴权体系，同时支持网页端设置页签发 PAT（`ar_pat_...`）与原生客户端账号密码换发设备令牌（`ar_dev_...`），并在零降级的前提下与既有 Cookie 会话及 CSRF 防线共存。
 
 - Design: `.artideck/artifacts/document/bearer-token-auth/doc.xml`
-- Read: `adeck get --artifact document/bearer-token-auth --detail --project-dir /Users/xppcnn/Code/vibe-coding/any-reader`
+- Read: `adeck get --artifact document/bearer-token-auth --detail --project-dir .`
 - Boards: none
 - Approved: 2026-12-29
 

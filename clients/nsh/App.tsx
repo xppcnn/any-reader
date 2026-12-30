@@ -1,5 +1,4 @@
 import { mount, Text, View } from "nsh";
-import { Window } from "nsh/desktop";
 import {
   Alert,
   AlertDescription,
@@ -34,6 +33,7 @@ import {
   registerOfflineDocHook,
   registerTextDecoder,
 } from "./src/stores/readerStore";
+import { checkUpdates } from "./src/stores/updaterStore";
 import { IconAlertCircle, IconRefreshCw } from "./src/ui/icons";
 import { applyAnyReaderTheme } from "./src/ui/theme";
 
@@ -99,7 +99,12 @@ function BootScreen() {
   );
 }
 
-function App() {
+let appInitialized = false;
+
+function ensureAppInitialized(): void {
+  if (appInitialized) return;
+  appInitialized = true;
+
   // Apply Any Reader Warm Paper / Ink Night theme on shadcn-nsh
   applyAnyReaderTheme();
 
@@ -123,6 +128,11 @@ function App() {
 
   void initPrefs();
   void bootstrapAuth();
+  void checkUpdates({ silent: true });
+}
+
+function App() {
+  ensureAppInitialized();
 
   return (
     <View
@@ -147,4 +157,4 @@ function App() {
   );
 }
 
-mount(() => <Window id="main">{App}</Window>);
+mount(App);

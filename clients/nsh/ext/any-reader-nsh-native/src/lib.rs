@@ -82,6 +82,26 @@ impl DeviceInfo {
                 return explicit;
             }
         }
+        if cfg!(target_os = "android") {
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Ok(tmp) = std::env::var("TMPDIR") {
+                if !tmp.trim().is_empty() {
+                    candidates.push(PathBuf::from(tmp).join("any-reader-nsh-cache"));
+                }
+            }
+            if let Ok(home) = std::env::var("HOME") {
+                if !home.trim().is_empty() {
+                    candidates.push(PathBuf::from(home).join("cache/any-reader-nsh"));
+                }
+            }
+            candidates.push(PathBuf::from("/data/user/0/com.anyreader.nsh/cache/any-reader-nsh"));
+            candidates.push(PathBuf::from("/data/data/com.anyreader.nsh/cache/any-reader-nsh"));
+            for dir in candidates {
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    return dir.to_string_lossy().into_owned();
+                }
+            }
+        }
         let base = if cfg!(target_os = "macos") {
             std::env::var("HOME")
                 .map(|h| PathBuf::from(h).join("Library/Caches/com.anyreader.nsh"))

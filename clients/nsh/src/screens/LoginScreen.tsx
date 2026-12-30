@@ -1,4 +1,4 @@
-import { linkedSignal, Scroll, signal, View } from "nsh";
+import { linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { DeviceInfo } from "any-reader-nsh-native";
 import {
   Alert,
@@ -6,16 +6,12 @@ import {
   Button,
   Card,
   CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
   Field,
-  FieldDescription,
   FieldLabel,
   Icon,
   Input,
   PasswordInput,
+  Pressable,
   SegmentedControl,
   SegmentedControlItem,
 } from "shadcn-nsh";
@@ -31,6 +27,8 @@ import {
 import {
   IconAlertCircle,
   IconBookOpen,
+  IconChevronDown,
+  IconChevronRight,
   IconKeyRound,
 } from "../ui/icons";
 
@@ -42,6 +40,7 @@ export function LoginScreen() {
   const username = signal<string>("");
   const password = signal<string>("");
   const deviceName = signal<string>(DeviceInfo.defaultName());
+  const showDeviceField = signal<boolean>(false);
   const pat = signal<string>("");
 
   const handleSubmit = async () => {
@@ -62,173 +61,205 @@ export function LoginScreen() {
   };
 
   return (
-    <Scroll
-      class="flex-1 bg-background"
-      contentStyle={{
-        flexGrow: 1,
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 24,
-      }}
-    >
-      <View class="w-full" style={{ maxWidth: 460, gap: 16 }}>
+    <View class="flex-1 bg-background">
+      {/* Quiet top corner bar with theme switcher */}
+      <View
+        class="w-full flex-row items-center justify-end px-5 py-3"
+        style={{ gap: 8 }}
+      >
+        <ThemeSwitcher />
+      </View>
+
+      <Scroll
+        class="flex-1"
+        contentStyle={{
+          flexGrow: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingHorizontal: 20,
+          paddingBottom: 40,
+        }}
+      >
         <View
-          class="flex-row items-center justify-between"
-          style={{ gap: 12, flexWrap: "wrap" }}
+          class="w-full items-center"
+          style={{ maxWidth: 392, gap: 22 }}
         >
-          <View class="flex-row items-center" style={{ gap: 10 }}>
+          {/* Centered editorial brand header (aligned with Web LoginView) */}
+          <View class="items-center" style={{ gap: 8 }}>
             <View
-              class="items-center justify-center rounded-xl bg-accent border border-border"
-              style={{ width: 38, height: 38 }}
+              class="items-center justify-center rounded-xl bg-card border border-border"
+              style={{ width: 46, height: 46 }}
             >
-              <Icon icon={IconBookOpen} size={20} tint={colors.primary} />
+              <Icon icon={IconBookOpen} size={22} tint={colors.primary} />
             </View>
-            <View>
-              <CardTitle>Any Reader</CardTitle>
-              <CardDescription>原生跨端阅读器</CardDescription>
+            <View class="items-center" style={{ gap: 3 }}>
+              <Text
+                class="text-foreground"
+                style={{ fontSize: 23, fontWeight: 700, letterSpacing: -0.3 }}
+              >
+                Any Reader
+              </Text>
+              <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
+                私人数字书房 · 仅限本人访问
+              </Text>
             </View>
           </View>
-          <ThemeSwitcher />
-        </View>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>连接自托管书库</CardTitle>
-            <CardDescription>
-              使用你的 Cloudflare Worker 地址登录，与网页端实时同步阅读进度、双语译文与摘录。
-            </CardDescription>
-          </CardHeader>
-
-          <CardContent style={{ gap: 16 }}>
-            <SegmentedControl
-              fill={true}
-              value={mode()}
-              onValueChange={(next) => {
-                if (next === "password" || next === "pat") {
-                  authError.set(null);
-                  mode.set(next);
-                }
-              }}
-            >
-              <SegmentedControlItem testID="mode-password" value="password">
-                账号密码登录
-              </SegmentedControlItem>
-              <SegmentedControlItem
-                testID="mode-pat"
-                value="pat"
-                icon={IconKeyRound}
+          <Card class="w-full">
+            <CardContent style={{ gap: 16, paddingVertical: 20 }}>
+              <SegmentedControl
+                fill={true}
+                size="lg"
+                value={mode()}
+                onValueChange={(next) => {
+                  if (next === "password" || next === "pat") {
+                    authError.set(null);
+                    mode.set(next);
+                  }
+                }}
               >
-                个人令牌 (PAT)
-              </SegmentedControlItem>
-            </SegmentedControl>
+                <SegmentedControlItem testID="mode-password" value="password">
+                  账号密码
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  testID="mode-pat"
+                  value="pat"
+                  icon={IconKeyRound}
+                >
+                  访问令牌
+                </SegmentedControlItem>
+              </SegmentedControl>
 
-            <Field>
-              <FieldLabel>服务器地址 (BaseURL)</FieldLabel>
-              <Input
-                testID="input-server-url"
-                value={serverUrl()}
-                placeholder="https://reader.example.com 或 http://localhost:5188"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                onValueChange={(value) => serverUrl.set(value)}
-              />
-              <FieldDescription>
-                公网强制 HTTPS；本地 localhost / 局域网 / Tailscale 允许 HTTP。
-              </FieldDescription>
-            </Field>
+              <Field>
+                <FieldLabel>服务器地址</FieldLabel>
+                <Input
+                  testID="input-server-url"
+                  value={serverUrl()}
+                  placeholder="https://your-reader.workers.dev"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  onValueChange={(value) => serverUrl.set(value)}
+                />
+              </Field>
 
-            {mode() === "password" ? (
-              <View style={{ gap: 14 }}>
+              {mode() === "password" ? (
+                <View style={{ gap: 14 }}>
+                  <Field>
+                    <FieldLabel>用户名</FieldLabel>
+                    <Input
+                      testID="input-username"
+                      value={username()}
+                      placeholder="输入用户名"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="username"
+                      onValueChange={(value) => username.set(value)}
+                    />
+                  </Field>
+
+                  <Field>
+                    <FieldLabel>密码</FieldLabel>
+                    <PasswordInput
+                      testID="input-password"
+                      value={password()}
+                      placeholder="输入密码"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="current-password"
+                      onValueChange={(value) => password.set(value)}
+                      onSubmit={() => {
+                        void handleSubmit();
+                      }}
+                    />
+                  </Field>
+
+                  <View style={{ gap: 8 }}>
+                    <Pressable
+                      onPress={() => showDeviceField.update((v) => !v)}
+                      class="flex-row items-center py-1 px-1 rounded-md self-start"
+                      style={{ gap: 4 }}
+                    >
+                      <Icon
+                        icon={
+                          showDeviceField()
+                            ? IconChevronDown
+                            : IconChevronRight
+                        }
+                        size={13}
+                        tint={colors.mutedForeground}
+                      />
+                      <Text
+                        class="text-muted-foreground"
+                        style={{ fontSize: 12 }}
+                      >
+                        {`设备名称：${deviceName().trim() || DeviceInfo.defaultName()}`}
+                      </Text>
+                    </Pressable>
+
+                    {showDeviceField() ? (
+                      <Input
+                        testID="input-device-name"
+                        size="sm"
+                        value={deviceName()}
+                        placeholder={DeviceInfo.defaultName()}
+                        autoCorrect={false}
+                        onValueChange={(value) => deviceName.set(value)}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              ) : (
                 <Field>
-                  <FieldLabel>用户名</FieldLabel>
-                  <Input
-                    testID="input-username"
-                    value={username()}
-                    placeholder="owner"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    autoComplete="username"
-                    onValueChange={(value) => username.set(value)}
-                  />
-                </Field>
-
-                <Field>
-                  <FieldLabel>密码</FieldLabel>
+                  <FieldLabel>个人访问令牌 (PAT)</FieldLabel>
                   <PasswordInput
-                    testID="input-password"
-                    value={password()}
-                    placeholder="输入登录密码"
+                    testID="input-pat"
+                    value={pat()}
+                    placeholder="ar_pat_..."
                     autoCapitalize="none"
                     autoCorrect={false}
-                    autoComplete="current-password"
-                    onValueChange={(value) => password.set(value)}
+                    onValueChange={(value) => pat.set(value)}
                     onSubmit={() => {
                       void handleSubmit();
                     }}
                   />
                 </Field>
+              )}
 
-                <Field>
-                  <FieldLabel>设备名称</FieldLabel>
-                  <Input
-                    testID="input-device-name"
-                    value={deviceName()}
-                    placeholder="Any Reader (macOS)"
-                    autoCorrect={false}
-                    onValueChange={(value) => deviceName.set(value)}
-                  />
-                  <FieldDescription>
-                    自动换发 90 天设备令牌（full 权限），可在网页端随时吊销。
-                  </FieldDescription>
-                </Field>
-              </View>
-            ) : (
-              <Field>
-                <FieldLabel>个人访问令牌 (Bearer Token)</FieldLabel>
-                <PasswordInput
-                  testID="input-pat"
-                  value={pat()}
-                  placeholder="ar_pat_..."
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  onValueChange={(value) => pat.set(value)}
-                  onSubmit={() => {
-                    void handleSubmit();
-                  }}
-                />
-                <FieldDescription>
-                  支持 full（完整读写）或 read（只读模式）令牌；clip 剪藏令牌无法用于阅读器登录。
-                </FieldDescription>
-              </Field>
-            )}
+              {authError() ? (
+                <Alert
+                  testID="login-error"
+                  variant="destructive"
+                  icon={IconAlertCircle}
+                >
+                  <AlertDescription>{authError()}</AlertDescription>
+                </Alert>
+              ) : null}
 
-            {authError() ? (
-              <Alert
-                testID="login-error"
-                variant="destructive"
-                icon={IconAlertCircle}
+              <Button
+                testID="btn-login-submit"
+                size="lg"
+                pending={authBusy()}
+                onPress={() => {
+                  void handleSubmit();
+                }}
+                style={{ width: "100%", marginTop: 2 }}
               >
-                <AlertDescription>{authError()}</AlertDescription>
-              </Alert>
-            ) : null}
-          </CardContent>
+                {mode() === "password" ? "登录" : "验证并进入"}
+              </Button>
+            </CardContent>
+          </Card>
 
-          <CardFooter>
-            <Button
-              testID="btn-login-submit"
-              size="lg"
-              pending={authBusy()}
-              onPress={() => {
-                void handleSubmit();
-              }}
-              style={{ width: "100%" }}
-            >
-              {mode() === "password" ? "登录并签发设备令牌" : "验证令牌并进入"}
-            </Button>
-          </CardFooter>
-        </Card>
-      </View>
-    </Scroll>
+          <Text
+            class="text-muted-foreground"
+            style={{ fontSize: 11.5, textAlign: "center" }}
+          >
+            {mode() === "password"
+              ? "自动签发 90 天设备令牌，可在网页端随时吊销"
+              : "支持 full（读写）与 read（只读）权限令牌"}
+          </Text>
+        </View>
+      </Scroll>
+    </View>
   );
 }

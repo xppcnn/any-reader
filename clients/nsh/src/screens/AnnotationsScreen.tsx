@@ -23,6 +23,7 @@ import {
   removeAnnotationItem,
 } from "../stores/annotationsStore";
 import { authSession } from "../stores/authStore";
+import { isDesktop } from "../stores/navStore";
 import { openDocument } from "../stores/readerStore";
 import {
   IconAlertCircle,
@@ -50,7 +51,7 @@ export function AnnotationsScreen() {
     <Scroll
       testID="annotations-screen"
       class="flex-1 bg-background"
-      contentStyle={{ padding: 24, alignItems: "center" }}
+      contentStyle={{ padding: isDesktop() ? 24 : 16, alignItems: "center" }}
     >
       <View class="w-full" style={{ maxWidth: 920, gap: 16 }}>
         <View
