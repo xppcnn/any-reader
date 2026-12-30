@@ -4,10 +4,16 @@
   "version": "0.1.0",
   "build": 1,
   "theme": "theme.json",
-  "schemes": ["anyreader"],
+  "schemes": [
+    "anyreader"
+  ],
   "dependencies": {
     "any-reader-nsh-native": {
       "path": "ext/any-reader-nsh-native"
+    },
+    "shadcn-nsh": {
+      "github": "aningdev/shadcn-nsh",
+      "version": "^0.33.4"
     }
   }
 }

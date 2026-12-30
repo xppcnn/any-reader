@@ -1,48 +1,43 @@
-import { Text, View } from "nsh";
-import { Button } from "nsh/base";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "shadcn-nsh/segmented-control";
 import type { ThemePreference } from "../services/storage";
 import { themePref, updateThemePref } from "../stores/prefsStore";
-
-const OPTIONS: readonly { value: ThemePreference; label: string; testID: string }[] = [
-  { value: "system", label: "跟随系统", testID: "theme-system" },
-  { value: "light", label: "暖纸", testID: "theme-light" },
-  { value: "dark", label: "墨夜", testID: "theme-dark" },
-];
+import { IconMonitor, IconMoon, IconSun } from "../ui/icons";
 
 export function ThemeSwitcher() {
   return (
-    <View
-      class="flex-row items-center rounded-lg bg-secondary border border-border p-1"
-      style={{ gap: 4 }}
+    <SegmentedControl
+      size="sm"
+      value={themePref()}
+      onValueChange={(next) => {
+        if (next === "system" || next === "light" || next === "dark") {
+          void updateThemePref(next as ThemePreference);
+        }
+      }}
     >
-      {OPTIONS.map((opt) => (
-        <Button
-          testID={opt.testID}
-          selected={themePref() === opt.value}
-          onPress={() => {
-            void updateThemePref(opt.value);
-          }}
-          class={
-            themePref() === opt.value
-              ? "px-2.5 py-1 rounded-md bg-card border border-border"
-              : "px-2.5 py-1 rounded-md"
-          }
-        >
-          <Text
-            class={
-              themePref() === opt.value
-                ? "text-foreground"
-                : "text-muted-foreground"
-            }
-            style={{
-              fontSize: 12,
-              fontWeight: themePref() === opt.value ? 600 : 400,
-            }}
-          >
-            {opt.label}
-          </Text>
-        </Button>
-      ))}
-    </View>
+      <SegmentedControlItem
+        testID="theme-system"
+        value="system"
+        icon={IconMonitor}
+      >
+        系统
+      </SegmentedControlItem>
+      <SegmentedControlItem
+        testID="theme-light"
+        value="light"
+        icon={IconSun}
+      >
+        暖纸
+      </SegmentedControlItem>
+      <SegmentedControlItem
+        testID="theme-dark"
+        value="dark"
+        icon={IconMoon}
+      >
+        墨夜
+      </SegmentedControlItem>
+    </SegmentedControl>
   );
 }

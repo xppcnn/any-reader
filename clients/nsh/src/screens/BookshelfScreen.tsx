@@ -1,5 +1,23 @@
 import { Scroll, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Icon,
+  Input,
+  Pressable,
+  Separator,
+  Spinner,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import { authSession } from "../stores/authStore";
 import {
   folderSummaryFor,
@@ -17,6 +35,18 @@ import {
 import { isDesktop, settingsOpen, uploadOpen } from "../stores/navStore";
 import { openDocument } from "../stores/readerStore";
 import {
+  IconAlertCircle,
+  IconArrowUpDown,
+  IconBookOpen,
+  IconFileImage,
+  IconFilePdf,
+  IconFileText,
+  IconFolder,
+  IconRefreshCw,
+  IconSettings,
+  IconUpload,
+} from "../ui/icons";
+import {
   bookCrumb,
   formatFolderCountLabel,
   type ShelfBook,
@@ -30,6 +60,27 @@ import {
   singleMetaLabel,
 } from "../utils/progress";
 import { viewerKindFor } from "../utils/viewerKind";
+
+function iconForBook(book: ShelfBook) {
+  if (book.kind === "folder") return IconFolder;
+  const kind = viewerKindFor(book.path);
+  if (kind === "pdf") return IconFilePdf;
+  if (kind === "image") return IconFileImage;
+  return IconFileText;
+}
+
+function badgeForBook(book: ShelfBook): {
+  label: string;
+  tone: "neutral" | "info" | "success" | "warning";
+} {
+  if (book.kind === "folder") return { label: "书籍目录", tone: "info" };
+  const kind = viewerKindFor(book.path);
+  if (kind === "pdf") return { label: "PDF", tone: "warning" };
+  if (kind === "markdown") return { label: "Markdown", tone: "neutral" };
+  if (kind === "image") return { label: "图片", tone: "success" };
+  if (kind === "text") return { label: "纯文本", tone: "neutral" };
+  return { label: "文件", tone: "neutral" };
+}
 
 function BookCard(props: { book: ShelfBook }) {
   const handleOpen = async () => {
@@ -56,49 +107,56 @@ function BookCard(props: { book: ShelfBook }) {
     return singleMetaLabel(entry, formatBytes(props.book.size ?? 0));
   };
 
-  const kindBadge = () => {
-    if (props.book.kind === "folder") return "书籍目录";
-    const kind = viewerKindFor(props.book.path);
-    if (kind === "pdf") return "PDF";
-    if (kind === "markdown") return "Markdown";
-    if (kind === "image") return "图片";
-    if (kind === "text") return "纯文本";
-    return "文件";
-  };
+  const badge = badgeForBook(props.book);
 
   return (
-    <Button
+    <Pressable
       testID={`book-card-${props.book.path}`}
       onPress={() => {
         void handleOpen();
       }}
-      class="bg-card border border-border rounded-2xl p-4 active:opacity-85"
       style={{
-        width: isDesktop() ? 240 : "100%",
-        gap: 8,
-        alignItems: "flex-start",
+        width: isDesktop() ? 248 : "100%",
       }}
     >
-      <View class="w-full flex-row items-center justify-between" style={{ gap: 8 }}>
-        <View class="px-2 py-0.5 rounded-md bg-secondary">
-          <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-            {kindBadge()}
-          </Text>
-        </View>
-        <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-          {props.book.kind === "folder" ? "📁" : "📄"}
-        </Text>
-      </View>
-      <Text
-        class="text-foreground"
-        style={{ fontSize: 15, fontWeight: 700 }}
-      >
-        {props.book.title}
-      </Text>
-      <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-        {meta()}
-      </Text>
-    </Button>
+      <Card>
+        <CardContent style={{ gap: 10, paddingVertical: 14 }}>
+          <View
+            class="w-full flex-row items-center justify-between"
+            style={{ gap: 8 }}
+          >
+            <View
+              class="items-center justify-center rounded-lg bg-muted"
+              style={{ width: 32, height: 32 }}
+            >
+              <Icon
+                icon={iconForBook(props.book)}
+                size={16}
+                tint={
+                  props.book.kind === "folder"
+                    ? colors.primary
+                    : colors.mutedForeground
+                }
+              />
+            </View>
+            <Badge size="sm" tone={badge.tone}>
+              {badge.label}
+            </Badge>
+          </View>
+          <View style={{ gap: 4 }}>
+            <Text
+              class="text-foreground"
+              style={{ fontSize: 15, fontWeight: 600 }}
+            >
+              {props.book.title}
+            </Text>
+            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+              {meta()}
+            </Text>
+          </View>
+        </CardContent>
+      </Card>
+    </Pressable>
   );
 }
 
@@ -107,12 +165,13 @@ export function BookshelfScreen() {
     <Scroll
       testID="bookshelf-screen"
       class="flex-1 bg-background"
-      contentStyle={{ padding: 20, alignItems: "center" }}
+      contentStyle={{ padding: 24, alignItems: "center" }}
     >
-      <View class="w-full" style={{ maxWidth: 1040, gap: 18 }}>
+      <View class="w-full" style={{ maxWidth: 1060, gap: 20 }}>
+        {/* Header Row */}
         <View
           class="flex-row items-center justify-between"
-          style={{ gap: 10, flexWrap: "wrap" }}
+          style={{ gap: 12, flexWrap: "wrap" }}
         >
           <View style={{ gap: 2 }}>
             <Text
@@ -122,7 +181,7 @@ export function BookshelfScreen() {
               我的书架
             </Text>
             <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-              {`${shelfBooks().length} 本书籍与文档`}
+              {`共 ${shelfBooks().length} 本书籍与文档`}
             </Text>
           </View>
 
@@ -132,46 +191,43 @@ export function BookshelfScreen() {
           >
             <Button
               testID="btn-sort-toggle"
+              variant="outline"
+              size="sm"
+              icon={IconArrowUpDown}
               onPress={() =>
                 shelfSort.update((m) => (m === "recent" ? "name" : "recent"))
               }
-              class="px-3 py-1.5 rounded-lg bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                {shelfSort() === "recent" ? "排序：最近阅读" : "排序：名称"}
-              </Text>
+              {shelfSort() === "recent" ? "最近阅读" : "名称排序"}
             </Button>
             {!authSession()?.readOnly ? (
               <Button
                 testID="btn-open-upload"
+                size="sm"
+                icon={IconUpload}
                 onPress={() => uploadOpen.set(true)}
-                class="px-3 py-1.5 rounded-lg bg-primary"
               >
-                <Text
-                  class="text-primary-foreground"
-                  style={{ fontSize: 12, fontWeight: 600 }}
-                >
-                  上传文件
-                </Text>
+                上传文件
               </Button>
             ) : null}
             <Button
               testID="btn-refresh-shelf"
+              variant="outline"
+              size="sm"
+              icon={IconRefreshCw}
+              pending={libraryLoading()}
               onPress={() => void refreshLibrary()}
-              class="px-3 py-1.5 rounded-lg bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                {libraryLoading() ? "刷新中…" : "刷新"}
-              </Text>
+              刷新
             </Button>
             <Button
               testID="btn-open-settings"
+              variant="outline"
+              size="sm"
+              icon={IconSettings}
               onPress={() => settingsOpen.set(true)}
-              class="px-3 py-1.5 rounded-lg bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                设置
-              </Text>
+              设置
             </Button>
           </View>
         </View>
@@ -179,105 +235,102 @@ export function BookshelfScreen() {
         <Input
           testID="shelf-search"
           value={shelfQuery()}
-          placeholder="搜索书名或路径…"
+          placeholder="搜索书名或目录路径…"
           autoCapitalize="none"
           autoCorrect={false}
-          onChange={(e) => shelfQuery.set(e.value)}
-          class="w-full px-3.5 py-2.5 rounded-xl bg-card border border-border text-foreground"
-          style={{ fontSize: 14 }}
+          onValueChange={(value) => shelfQuery.set(value)}
         />
 
         {libraryError() ? (
-          <View
+          <Alert
             testID="shelf-error"
-            class="rounded-xl bg-danger-soft border border-danger-border px-4 py-3"
+            variant="destructive"
+            icon={IconAlertCircle}
           >
-            <Text class="text-destructive" style={{ fontSize: 13 }}>
-              {libraryError()}
-            </Text>
-          </View>
+            <AlertDescription>{libraryError()}</AlertDescription>
+          </Alert>
         ) : null}
 
         {recentDocs().length > 0 && !shelfQuery().trim() ? (
-          <View style={{ gap: 10 }}>
-            <Text
-              class="text-foreground"
-              style={{ fontSize: 14, fontWeight: 700 }}
-            >
-              继续阅读
-            </Text>
-            <View
-              class="flex-row"
-              style={{ gap: 10, flexWrap: "wrap" }}
-            >
+          <View style={{ gap: 12 }}>
+            <View class="flex-row items-center" style={{ gap: 6 }}>
+              <Icon icon={IconBookOpen} size={15} tint={colors.primary} />
+              <Text
+                class="text-foreground"
+                style={{ fontSize: 14, fontWeight: 600 }}
+              >
+                继续阅读
+              </Text>
+            </View>
+            <View class="flex-row" style={{ gap: 12, flexWrap: "wrap" }}>
               {recentDocs().map((entry) => {
                 const crumb = bookCrumb(entry.path);
                 return (
-                  <Button
+                  <Pressable
                     testID={`recent-doc-${entry.path}`}
                     onPress={() => void openDocument(entry.path)}
-                    class="bg-card border border-border rounded-xl px-4 py-3 active:opacity-85"
-                    style={{
-                      width: isDesktop() ? 240 : "100%",
-                      gap: 4,
-                      alignItems: "flex-start",
-                    }}
+                    style={{ width: isDesktop() ? 248 : "100%" }}
                   >
-                    <Text
-                      class="text-foreground"
-                      style={{ fontSize: 14, fontWeight: 600 }}
-                    >
-                      {crumb.fileName}
-                    </Text>
-                    <Text
-                      class="text-muted-foreground"
-                      style={{ fontSize: 12 }}
-                    >
-                      {`${crumb.bookName ? `${crumb.bookName} · ` : ""}${progressText(entry)} · ${formatRelativeTime(entry.updatedAt)}`}
-                    </Text>
-                  </Button>
+                    <Card>
+                      <CardContent style={{ gap: 6, paddingVertical: 12 }}>
+                        <Text
+                          class="text-foreground"
+                          style={{ fontSize: 14, fontWeight: 600 }}
+                        >
+                          {crumb.fileName}
+                        </Text>
+                        <Text
+                          class="text-muted-foreground"
+                          style={{ fontSize: 12 }}
+                        >
+                          {`${crumb.bookName ? `${crumb.bookName} · ` : ""}${progressText(entry)} · ${formatRelativeTime(entry.updatedAt)}`}
+                        </Text>
+                      </CardContent>
+                    </Card>
+                  </Pressable>
                 );
               })}
             </View>
+            <Separator />
           </View>
         ) : null}
 
-        <View style={{ gap: 10 }}>
+        <View style={{ gap: 12 }}>
           <Text
             class="text-foreground"
-            style={{ fontSize: 14, fontWeight: 700 }}
+            style={{ fontSize: 14, fontWeight: 600 }}
           >
             全部书库
           </Text>
+
           {libraryLoading() && shelfBooks().length === 0 ? (
-            <View class="py-10 items-center">
+            <View
+              class="py-12 items-center justify-center"
+              style={{ gap: 10 }}
+            >
+              <Spinner tint={colors.primary} />
               <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
                 正在加载书库…
               </Text>
             </View>
           ) : shelfBooks().length === 0 ? (
-            <View
-              testID="shelf-empty"
-              class="rounded-2xl bg-card border border-border p-8 items-center"
-              style={{ gap: 6 }}
-            >
-              <Text
-                class="text-foreground"
-                style={{ fontSize: 15, fontWeight: 600 }}
-              >
-                {shelfQuery().trim() ? "没有匹配的文档" : "书架还是空的"}
-              </Text>
-              <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                {shelfQuery().trim()
-                  ? "换个关键词试试"
-                  : "点击右上角上传文档，或前往剪藏页收藏网页文章。"}
-              </Text>
-            </View>
+            <Card testID="shelf-empty">
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon" icon={IconBookOpen} />
+                  <EmptyTitle>
+                    {shelfQuery().trim() ? "没有匹配的文档" : "书架还是空的"}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {shelfQuery().trim()
+                      ? "试试更换关键词，或清空搜索查看全部书籍。"
+                      : "点击右上角「上传文件」添加文档，或前往「剪藏」页收藏网页文章。"}
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            </Card>
           ) : (
-            <View
-              class="flex-row"
-              style={{ gap: 12, flexWrap: "wrap" }}
-            >
+            <View class="flex-row" style={{ gap: 12, flexWrap: "wrap" }}>
               {shelfBooks().map((book) => (
                 <BookCard book={book} />
               ))}

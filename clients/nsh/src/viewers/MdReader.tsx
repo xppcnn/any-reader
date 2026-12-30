@@ -1,5 +1,4 @@
 import {
-  Clipboard,
   openUrl,
   Scroll,
   signal,
@@ -8,7 +7,22 @@ import {
   type Bounds,
   type ScrollRef,
 } from "nsh";
-import { Button } from "nsh/base";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockTitle,
+  Separator,
+} from "shadcn-nsh";
 import { isExternalUrl, resolveRelativeKey } from "../../../../src/shared/path";
 import type { Annotation, AnnotationColor } from "../../../../src/shared/types";
 import { AuthImage } from "../components/AuthImage";
@@ -29,6 +43,11 @@ import {
   reportReadingProgress,
 } from "../stores/readerStore";
 import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconSparkles,
+} from "../ui/icons";
+import {
   computeAnchorFromMetrics,
   resolveAnchorIndex,
   type BlockMetric,
@@ -45,22 +64,16 @@ export interface SelectionTrigger {
 }
 
 export interface MdReaderProps {
-  /** Optional M2 translation renderer placed directly beneath each translatable segment. */
   renderTranslation?: (segment: AstTranslatableSegment) => unknown;
-  /** Optional M2 mode flag: when true, hides original prose if translation is available. */
   shouldHideOriginal?: (segment: AstTranslatableSegment) => boolean;
-  /** Optional M2 annotations grouped by blockAnchor for persistent inline highlight backgrounds. */
   annotationsByAnchor?: () => Record<string, Annotation[]>;
-  /** Optional M2 callback fired when the user finishes selecting text in a block. */
   onSelection?: (sel: SelectionTrigger) => void;
-  /** Optional M2 callback for asking AI about an image. */
   onAskImage?: (assetKey: string, dataUri: string | null) => void;
-  /** Optional M2 callback for asking AI about a Mermaid block. */
   onAskMermaid?: (source: string, hash: string) => void;
 }
 
 const HIGHLIGHT_BG: Record<AnnotationColor, string> = {
-  yellow: "rgba(230, 184, 76, 0.32)",
+  yellow: "rgba(230, 184, 76, 0.34)",
   green: "rgba(91, 163, 115, 0.28)",
   blue: "rgba(92, 136, 214, 0.28)",
 };
@@ -130,7 +143,6 @@ function RenderInlineRun(props: {
 }) {
   const spans = buildHighlightSpans(props.plainText, props.annotations);
 
-  // Fast path: when highlights exist on this block, split plainText cleanly so every highlight is visible
   if (spans.length > 0) {
     const pieces: Array<{ text: string; bg?: string }> = [];
     let cursor = 0;
@@ -160,9 +172,7 @@ function RenderInlineRun(props: {
         }}
       >
         {pieces.map((p) => (
-          <Text
-            style={p.bg ? { backgroundColor: p.bg } : undefined}
-          >
+          <Text style={p.bg ? { backgroundColor: p.bg } : undefined}>
             {p.text}
           </Text>
         ))}
@@ -196,7 +206,7 @@ function RenderInlineRun(props: {
           case "code":
             return (
               <Text
-                class="bg-code-bg text-foreground"
+                class="bg-muted text-foreground"
                 style={{
                   fontFamily: "monospace",
                   fontSize: Math.max(12, props.fontSize - 2),
@@ -238,45 +248,16 @@ function RenderInlineRun(props: {
 }
 
 function CodeBlockView(props: { language: string; code: string }) {
-  const copied = signal(false);
   return (
-    <View class="w-full rounded-xl bg-code-bg border border-border overflow-hidden">
-      <View class="flex-row items-center justify-between px-3.5 py-2 border-b border-border bg-muted">
-        <Text
-          class="text-muted-foreground"
-          style={{ fontSize: 11, fontFamily: "monospace" }}
-        >
-          {props.language}
-        </Text>
-        <Button
-          onPress={() => {
-            void Clipboard.writeText(props.code).then(() => {
-              copied.set(true);
-              setTimeout(() => copied.set(false), 1500);
-            });
-          }}
-          class="px-2 py-0.5 rounded bg-card border border-border"
-        >
-          <Text class="text-foreground" style={{ fontSize: 11 }}>
-            {copied() ? "已复制" : "复制"}
-          </Text>
-        </Button>
-      </View>
-      <Scroll horizontal={true} contentStyle={{ padding: 14 }}>
-        <View selectable={true}>
-          <Text
-            class="text-foreground"
-            style={{
-              fontFamily: "monospace",
-              fontSize: 13,
-              lineHeight: 20,
-            }}
-          >
-            {props.code}
-          </Text>
-        </View>
-      </Scroll>
-    </View>
+    <CodeBlock size="md">
+      <CodeBlockHeader>
+        <CodeBlockTitle>{props.language}</CodeBlockTitle>
+        <CodeBlockActions>
+          <CodeBlockCopyButton value={props.code} />
+        </CodeBlockActions>
+      </CodeBlockHeader>
+      <CodeBlockContent language={props.language}>{props.code}</CodeBlockContent>
+    </CodeBlock>
   );
 }
 
@@ -287,57 +268,40 @@ function MermaidBlockView(props: {
 }) {
   const showSource = signal(false);
   return (
-    <View class="w-full rounded-xl bg-card border border-border overflow-hidden">
-      <View class="flex-row items-center justify-between px-3.5 py-2 border-b border-border bg-muted">
-        <Text
-          class="text-foreground"
-          style={{ fontSize: 12, fontWeight: 600 }}
-        >
-          Mermaid 图表
-        </Text>
-        <View class="flex-row items-center" style={{ gap: 6 }}>
+    <Card>
+      <CardHeader>
+        <CardTitle>Mermaid 图表</CardTitle>
+        <CardDescription>
+          {`${props.source.split("\n")[0]?.trim() || "diagram"} · 共 ${props.source.split("\n").length} 行`}
+        </CardDescription>
+      </CardHeader>
+      <CardContent style={{ gap: 10 }}>
+        <View class="flex-row items-center" style={{ gap: 8 }}>
           <Button
+            variant="outline"
+            size="sm"
             onPress={() => showSource.update((v) => !v)}
-            class="px-2 py-0.5 rounded bg-card border border-border"
           >
-            <Text class="text-foreground" style={{ fontSize: 11 }}>
-              {showSource() ? "收起源码" : "查看源码"}
-            </Text>
+            {showSource() ? "收起源码" : "查看源码"}
           </Button>
           {props.onAskMermaid ? (
             <Button
+              variant="secondary"
+              size="sm"
+              icon={IconSparkles}
               onPress={() => props.onAskMermaid?.(props.source, props.hash)}
-              class="px-2 py-0.5 rounded bg-accent border border-border"
             >
-              <Text
-                class="text-accent-foreground"
-                style={{ fontSize: 11, fontWeight: 600 }}
-              >
-                问这张图
-              </Text>
+              问这张图
             </Button>
           ) : null}
         </View>
-      </View>
-      <View class="p-3.5">
-        <Text
-          class="text-muted-foreground"
-          style={{ fontSize: 12, marginBottom: showSource() ? 8 : 0 }}
-        >
-          {`${props.source.split("\n")[0]?.trim() || "diagram"}（共 ${props.source.split("\n").length} 行）`}
-        </Text>
         {showSource() ? (
-          <View class="rounded-lg bg-code-bg p-3 border border-border">
-            <Text
-              class="text-foreground"
-              style={{ fontFamily: "monospace", fontSize: 12, lineHeight: 18 }}
-            >
-              {props.source}
-            </Text>
-          </View>
+          <CodeBlock size="sm">
+            <CodeBlockContent>{props.source}</CodeBlockContent>
+          </CodeBlock>
         ) : null}
-      </View>
-    </View>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -441,7 +405,7 @@ export function MdReader(props: MdReaderProps) {
 
   const renderBlock = (block: MdBlock) => {
     const baseSize = readingFontSize();
-    const baseLine = Math.round(baseSize * 1.72);
+    const baseLine = Math.round(baseSize * 1.74);
     const anns = () => props.annotationsByAnchor?.()[block.anchor];
 
     const recordLayout = (e: { bounds: Bounds }) => {
@@ -457,14 +421,12 @@ export function MdReader(props: MdReaderProps) {
         const sizes = [28, 23, 19, 17, 15, 14];
         const hSize = sizes[Math.min(5, Math.max(0, block.level - 1))] ?? 18;
         const hideOrig = () =>
-          Boolean(
-            block.segment && props.shouldHideOriginal?.(block.segment),
-          );
+          Boolean(block.segment && props.shouldHideOriginal?.(block.segment));
         return (
           <View
             testID={`md-block-${block.anchor}`}
             onLayout={recordLayout}
-            style={{ marginTop: block.level <= 2 ? 14 : 8, gap: 6 }}
+            style={{ marginTop: block.level <= 2 ? 16 : 10, gap: 6 }}
           >
             {!hideOrig() ? (
               <View
@@ -492,9 +454,7 @@ export function MdReader(props: MdReaderProps) {
 
       case "paragraph": {
         const hideOrig = () =>
-          Boolean(
-            block.segment && props.shouldHideOriginal?.(block.segment),
-          );
+          Boolean(block.segment && props.shouldHideOriginal?.(block.segment));
         return (
           <View
             testID={`md-block-${block.anchor}`}
@@ -579,7 +539,7 @@ export function MdReader(props: MdReaderProps) {
           <View
             testID={`md-block-${block.anchor}`}
             onLayout={recordLayout}
-            class="rounded-r-xl bg-quote-bg border-l-4 border-primary px-4 py-3"
+            class="rounded-r-xl bg-muted border-l-4 border-primary px-4 py-3"
             style={{ gap: 8 }}
           >
             {block.paragraphs.map((para) => {
@@ -731,8 +691,10 @@ export function MdReader(props: MdReaderProps) {
           <View
             testID={`md-block-${block.anchor}`}
             onLayout={recordLayout}
-            class="w-full border-b border-border my-2"
-          />
+            style={{ paddingVertical: 8 }}
+          >
+            <Separator />
+          </View>
         );
     }
   };
@@ -752,83 +714,84 @@ export function MdReader(props: MdReaderProps) {
       }}
       onScroll={(e) => handleScroll(e.offset.y)}
       contentStyle={{
-        paddingVertical: 24,
-        paddingHorizontal: 20,
+        paddingVertical: 28,
+        paddingHorizontal: 24,
         alignItems: "center",
       }}
     >
       <View class="w-full" style={{ maxWidth: readingMaxWidth(), gap: 14 }}>
         {docParsedMd()?.frontmatter ? (
-          <View
-            testID="md-frontmatter"
-            class="rounded-xl bg-card border border-border p-4"
-            style={{ gap: 6 }}
-          >
-            {docParsedMd()!.frontmatter!.title ? (
-              <Text
-                class="text-foreground"
-                style={{ fontSize: 22, fontWeight: 700 }}
-              >
-                {docParsedMd()!.frontmatter!.title}
-              </Text>
-            ) : null}
-            {docParsedMd()!.frontmatter!.description ? (
-              <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-                {docParsedMd()!.frontmatter!.description}
-              </Text>
-            ) : null}
-            <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-              {docParsedMd()!.frontmatter!.date ? (
-                <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                  {docParsedMd()!.frontmatter!.date}
-                </Text>
+          <Card testID="md-frontmatter">
+            <CardHeader>
+              {docParsedMd()!.frontmatter!.title ? (
+                <CardTitle style={{ fontSize: 22 }}>
+                  {docParsedMd()!.frontmatter!.title}
+                </CardTitle>
               ) : null}
-              {docParsedMd()!.frontmatter!.tags.map((tag) => (
-                <View class="px-2 py-0.5 rounded-full bg-accent">
-                  <Text
-                    class="text-accent-foreground"
-                    style={{ fontSize: 11 }}
-                  >
-                    {`#${tag}`}
-                  </Text>
+              {docParsedMd()!.frontmatter!.description ? (
+                <CardDescription>
+                  {docParsedMd()!.frontmatter!.description}
+                </CardDescription>
+              ) : null}
+            </CardHeader>
+            {docParsedMd()!.frontmatter!.date ||
+            docParsedMd()!.frontmatter!.tags.length > 0 ? (
+              <CardContent>
+                <View
+                  class="flex-row items-center"
+                  style={{ gap: 6, flexWrap: "wrap" }}
+                >
+                  {docParsedMd()!.frontmatter!.date ? (
+                    <Badge size="sm" tone="neutral" variant="outline">
+                      {docParsedMd()!.frontmatter!.date!}
+                    </Badge>
+                  ) : null}
+                  {docParsedMd()!.frontmatter!.tags.map((tag) => (
+                    <Badge size="sm" tone="info">
+                      {`#${tag}`}
+                    </Badge>
+                  ))}
                 </View>
-              ))}
-            </View>
-          </View>
+              </CardContent>
+            ) : null}
+          </Card>
         ) : null}
 
         {docParsedMd()?.blocks.map((block) => renderBlock(block))}
 
-        <View
-          class="flex-row items-center justify-between pt-6 mt-4 border-t border-border"
-          style={{ gap: 12 }}
-        >
-          {prevSiblingPath() ? (
-            <Button
-              testID="btn-prev-chapter"
-              onPress={() => void openDocument(prevSiblingPath()!)}
-              class="px-3.5 py-2 rounded-lg bg-card border border-border"
-            >
-              <Text class="text-foreground" style={{ fontSize: 13 }}>
-                ← 上一章
-              </Text>
-            </Button>
-          ) : (
-            <View />
-          )}
-          {nextSiblingPath() ? (
-            <Button
-              testID="btn-next-chapter"
-              onPress={() => void openDocument(nextSiblingPath()!)}
-              class="px-3.5 py-2 rounded-lg bg-card border border-border"
-            >
-              <Text class="text-foreground" style={{ fontSize: 13 }}>
-                下一章 →
-              </Text>
-            </Button>
-          ) : (
-            <View />
-          )}
+        <View style={{ paddingTop: 20, gap: 14 }}>
+          <Separator />
+          <View
+            class="flex-row items-center justify-between"
+            style={{ gap: 12 }}
+          >
+            {prevSiblingPath() ? (
+              <Button
+                testID="btn-prev-chapter"
+                variant="outline"
+                size="sm"
+                icon={IconArrowLeft}
+                onPress={() => void openDocument(prevSiblingPath()!)}
+              >
+                上一章
+              </Button>
+            ) : (
+              <View />
+            )}
+            {nextSiblingPath() ? (
+              <Button
+                testID="btn-next-chapter"
+                variant="outline"
+                size="sm"
+                icon={IconArrowRight}
+                onPress={() => void openDocument(nextSiblingPath()!)}
+              >
+                下一章
+              </Button>
+            ) : (
+              <View />
+            )}
+          </View>
         </View>
       </View>
     </Scroll>

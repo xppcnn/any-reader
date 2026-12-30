@@ -1,5 +1,23 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Button, Sheet } from "nsh/base";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Pressable,
+  Separator,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  Spinner,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import { SidebarTree } from "../components/SidebarTree";
 import { authSession } from "../stores/authStore";
 import {
@@ -22,13 +40,23 @@ import {
   flushPendingProgress,
   openDocument,
 } from "../stores/readerStore";
+import {
+  IconAlertCircle,
+  IconArrowLeft,
+  IconFileText,
+  IconHighlighter,
+  IconListTree,
+  IconPanelLeft,
+  IconRefreshCw,
+  IconSettings,
+  IconSparkles,
+} from "../ui/icons";
 import { bookCrumb } from "../utils/bookshelf";
 import { ImageReader } from "../viewers/ImageReader";
 import { MdReader, type SelectionTrigger } from "../viewers/MdReader";
 import { PlainTextReader } from "../viewers/PlainTextReader";
 
 export interface ReaderScreenProps {
-  /** M2 extension slots so ReaderScreen grows cleanly without rewrite. */
   renderTranslationBar?: () => unknown;
   renderTranslationSegment?: (segment: any) => unknown;
   shouldHideOriginal?: (segment: any) => boolean;
@@ -56,13 +84,13 @@ function TocContent(props: { onJump?: () => void }) {
         </Text>
       ) : (
         toc().map((item) => (
-          <Button
+          <Pressable
             testID={`toc-item-${item.id}`}
             onPress={() => {
               docJumpTargetAnchor.set(item.anchor);
               props.onJump?.();
             }}
-            class="w-full py-1.5 px-2 rounded-md hover:bg-secondary"
+            class="w-full py-1.5 px-2 rounded-md"
             style={{
               paddingLeft: Math.max(0, item.level - 1) * 12 + 8,
               alignItems: "flex-start",
@@ -71,7 +99,7 @@ function TocContent(props: { onJump?: () => void }) {
             <Text class="text-foreground" style={{ fontSize: 13 }}>
               {item.text}
             </Text>
-          </Button>
+          </Pressable>
         ))
       )}
     </Scroll>
@@ -91,51 +119,54 @@ export function ReaderScreen(props: ReaderScreenProps) {
     <View testID="reader-screen" class="flex-1 bg-background">
       {/* Top Reader Toolbar */}
       <View
-        class="flex-row items-center justify-between bg-card border-b border-border px-3 py-2.5"
+        class="flex-row items-center justify-between bg-card border-b border-border px-3 py-2"
         style={{ gap: 8 }}
       >
-        <View class="flex-row items-center flex-1" style={{ gap: 8 }}>
+        <View class="flex-row items-center flex-1" style={{ gap: 6 }}>
           <Button
             testID="btn-reader-back"
+            variant="ghost"
+            size="sm"
+            icon={IconArrowLeft}
             onPress={handleBack}
-            class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border"
           >
-            <Text class="text-foreground" style={{ fontSize: 12, fontWeight: 600 }}>
-              ← 书架
-            </Text>
+            书架
           </Button>
 
           <Button
             testID="btn-toggle-sidebar"
+            variant={isDesktop() && sidebarOpen() ? "secondary" : "ghost"}
+            size="sm"
+            icon={IconPanelLeft}
             onPress={() => {
               if (isDesktop()) sidebarOpen.update((v) => !v);
               else mobileTreeOpen.update((v) => !v);
             }}
-            class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border"
           >
-            <Text class="text-foreground" style={{ fontSize: 12 }}>
-              目录
-            </Text>
+            目录
           </Button>
 
-          <View class="flex-1" style={{ gap: 1 }}>
-            <Text
-              testID="reader-title"
-              class="text-foreground"
-              style={{ fontSize: 14, fontWeight: 700 }}
-            >
-              {crumb().fileName || "未命名文档"}
-            </Text>
-            {crumb().bookName ? (
-              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-                {docFromOfflineCache()
-                  ? `${crumb().bookName} · 离线缓存`
-                  : crumb().bookName}
+          <Separator orientation="vertical" style={{ height: 18 }} />
+
+          <View class="flex-1 flex-row items-center" style={{ gap: 8 }}>
+            <View class="flex-1">
+              <Text
+                testID="reader-title"
+                class="text-foreground"
+                style={{ fontSize: 14, fontWeight: 600 }}
+              >
+                {crumb().fileName || "未命名文档"}
               </Text>
-            ) : docFromOfflineCache() ? (
-              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+              {crumb().bookName ? (
+                <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                  {crumb().bookName}
+                </Text>
+              ) : null}
+            </View>
+            {docFromOfflineCache() ? (
+              <Badge size="sm" tone="info">
                 离线缓存
-              </Text>
+              </Badge>
             ) : null}
           </View>
         </View>
@@ -144,80 +175,60 @@ export function ReaderScreen(props: ReaderScreenProps) {
           {currentViewerKind() === "markdown" ? (
             <Button
               testID="btn-toggle-toc"
-              selected={tocOpen()}
+              variant={tocOpen() ? "secondary" : "ghost"}
+              size="sm"
+              icon={IconListTree}
               onPress={() => tocOpen.update((v) => !v)}
-              class={
-                tocOpen()
-                  ? "px-2.5 py-1.5 rounded-lg bg-accent border border-primary"
-                  : "px-2.5 py-1.5 rounded-lg bg-secondary border border-border"
-              }
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                大纲
-              </Text>
+              大纲
             </Button>
           ) : null}
 
           <Button
             testID="btn-toggle-annotations"
-            selected={annotationsDrawerOpen()}
+            variant={annotationsDrawerOpen() ? "secondary" : "ghost"}
+            size="sm"
+            icon={IconHighlighter}
             onPress={() => annotationsDrawerOpen.update((v) => !v)}
-            class={
-              annotationsDrawerOpen()
-                ? "px-2.5 py-1.5 rounded-lg bg-accent border border-primary"
-                : "px-2.5 py-1.5 rounded-lg bg-secondary border border-border"
-            }
           >
-            <Text class="text-foreground" style={{ fontSize: 12 }}>
-              摘录
-            </Text>
+            摘录
           </Button>
 
           {authSession()?.features.ai && !authSession()?.readOnly ? (
             <Button
               testID="btn-toggle-ask"
-              selected={askOpen()}
+              variant={askOpen() ? "default" : "outline"}
+              size="sm"
+              icon={IconSparkles}
               onPress={() => askOpen.update((v) => !v)}
-              class={
-                askOpen()
-                  ? "px-2.5 py-1.5 rounded-lg bg-primary"
-                  : "px-2.5 py-1.5 rounded-lg bg-secondary border border-border"
-              }
             >
-              <Text
-                class={
-                  askOpen() ? "text-primary-foreground" : "text-foreground"
-                }
-                style={{ fontSize: 12, fontWeight: 600 }}
-              >
-                AI 伴读
-              </Text>
+              AI 伴读
             </Button>
           ) : null}
 
           <Button
             testID="btn-reader-settings"
+            variant="ghost"
+            size="sm"
+            icon={IconSettings}
             onPress={() => settingsOpen.set(true)}
-            class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border"
           >
-            <Text class="text-foreground" style={{ fontSize: 12 }}>
-              设置
-            </Text>
+            设置
           </Button>
         </View>
       </View>
 
-      {/* Optional M2 Bilingual Translation Bar */}
+      {/* Bilingual Translation Bar */}
       {currentViewerKind() === "markdown" && props.renderTranslationBar
         ? (props.renderTranslationBar() as any)
         : null}
 
-      {/* Main Three-Pane (Desktop) or Single-Pane (Mobile) Area */}
+      {/* Main Three-Pane (Desktop) or Single-Pane (Mobile) */}
       <View class="flex-1 flex-row">
         {isDesktop() && sidebarOpen() ? (
           <View
             testID="desktop-sidebar"
-            class="bg-sidebar border-r border-border"
+            class="bg-muted border-r border-border"
             style={{ width: 268 }}
           >
             <SidebarTree />
@@ -226,8 +237,12 @@ export function ReaderScreen(props: ReaderScreenProps) {
 
         <View class="flex-1">
           {docLoading() ? (
-            <View class="flex-1 items-center justify-center p-8">
-              <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
+            <View
+              class="flex-1 items-center justify-center p-8"
+              style={{ gap: 10 }}
+            >
+              <Spinner tint={colors.primary} />
+              <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
                 正在加载文档…
               </Text>
             </View>
@@ -235,19 +250,19 @@ export function ReaderScreen(props: ReaderScreenProps) {
             <View
               testID="reader-error"
               class="flex-1 items-center justify-center p-8"
-              style={{ gap: 12 }}
+              style={{ gap: 14 }}
             >
-              <Text class="text-destructive" style={{ fontSize: 14 }}>
-                {docError()}
-              </Text>
+              <View style={{ width: "100%", maxWidth: 420 }}>
+                <Alert variant="destructive" icon={IconAlertCircle}>
+                  <AlertDescription>{docError()}</AlertDescription>
+                </Alert>
+              </View>
               {currentDocPath() ? (
                 <Button
+                  icon={IconRefreshCw}
                   onPress={() => void openDocument(currentDocPath()!)}
-                  class="px-4 py-2 rounded-lg bg-primary"
                 >
-                  <Text class="text-primary-foreground" style={{ fontSize: 13 }}>
-                    重试加载
-                  </Text>
+                  重试加载
                 </Button>
               ) : null}
             </View>
@@ -271,35 +286,25 @@ export function ReaderScreen(props: ReaderScreenProps) {
               (props.renderPdfViewer() as any)
             ) : (
               <View class="flex-1 items-center justify-center p-8">
-                <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
-                  PDF 原生引擎正在准备中…
-                </Text>
+                <Spinner tint={colors.primary} />
               </View>
             )
           ) : (
-            <View
-              testID="unsupported-viewer"
-              class="flex-1 items-center justify-center p-8"
-              style={{ gap: 6 }}
-            >
-              <Text
-                class="text-foreground"
-                style={{ fontSize: 16, fontWeight: 700 }}
-              >
-                暂不支持在线预览此文件格式
-              </Text>
-              <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-                {currentDocPath() ?? ""}
-              </Text>
-            </View>
+            <Empty testID="unsupported-viewer">
+              <EmptyHeader>
+                <EmptyMedia variant="icon" icon={IconFileText} />
+                <EmptyTitle>暂不支持在线预览此文件格式</EmptyTitle>
+                <EmptyDescription>{currentDocPath() ?? ""}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           )}
         </View>
 
         {isDesktop() && tocOpen() && currentViewerKind() === "markdown" ? (
           <View
             testID="desktop-toc"
-            class="bg-sidebar border-l border-border"
-            style={{ width: 220 }}
+            class="bg-muted border-l border-border"
+            style={{ width: 228 }}
           >
             <TocContent />
           </View>
@@ -309,27 +314,27 @@ export function ReaderScreen(props: ReaderScreenProps) {
       {/* Mobile Sidebar Drawer */}
       <Sheet
         open={!isDesktop() && mobileTreeOpen()}
-        side="left"
-        accessibilityLabel="书库目录"
-        onOpenChange={(e) => mobileTreeOpen.set(e.open)}
-        backdropStyle={{ backgroundColor: "rgba(0,0,0,0.36)" }}
-        popupClass="bg-sidebar border-r border-border"
-        popupStyle={{ width: 280, maxWidth: "85%", height: "100%" }}
+        onOpenChange={(open) => mobileTreeOpen.set(open)}
       >
-        <SidebarTree onSelectFile={() => mobileTreeOpen.set(false)} />
+        <SheetContent side="left" accessibilityLabel="书库目录">
+          <SheetHeader>
+            <SheetTitle>书库目录</SheetTitle>
+          </SheetHeader>
+          <SidebarTree onSelectFile={() => mobileTreeOpen.set(false)} />
+        </SheetContent>
       </Sheet>
 
       {/* Mobile TOC Sheet */}
       <Sheet
         open={!isDesktop() && tocOpen() && currentViewerKind() === "markdown"}
-        side="bottom"
-        accessibilityLabel="本文大纲"
-        onOpenChange={(e) => tocOpen.set(e.open)}
-        backdropStyle={{ backgroundColor: "rgba(0,0,0,0.36)" }}
-        popupClass="bg-card border-t border-border rounded-t-2xl"
-        popupStyle={{ maxHeight: "65%" }}
+        onOpenChange={(open) => tocOpen.set(open)}
       >
-        <TocContent onJump={() => tocOpen.set(false)} />
+        <SheetContent side="bottom" accessibilityLabel="本文大纲">
+          <SheetHeader>
+            <SheetTitle>本文大纲</SheetTitle>
+          </SheetHeader>
+          <TocContent onJump={() => tocOpen.set(false)} />
+        </SheetContent>
       </Sheet>
 
       {props.renderOverlays ? (props.renderOverlays() as any) : null}

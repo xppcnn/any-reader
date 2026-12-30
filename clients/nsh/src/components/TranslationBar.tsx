@@ -1,5 +1,13 @@
 import { Text, View } from "nsh";
-import { Button } from "nsh/base";
+import {
+  Badge,
+  Button,
+  Icon,
+  SegmentedControl,
+  SegmentedControlItem,
+  Spinner,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import {
   isActiveTranslationJobStatus,
   type TranslationMode,
@@ -21,12 +29,7 @@ import {
   translationMode,
   translationsByHash,
 } from "../stores/translationStore";
-
-const MODES: readonly { value: TranslationMode; label: string; testID: string }[] = [
-  { value: "original", label: "原文", testID: "tr-mode-original" },
-  { value: "bilingual", label: "双语", testID: "tr-mode-bilingual" },
-  { value: "translated", label: "译文", testID: "tr-mode-translated" },
-];
+import { IconLanguages, IconRefreshCw, IconX } from "../ui/icons";
 
 export function TranslationBar() {
   const segments = () => docParsedMd()?.segments ?? [];
@@ -57,47 +60,56 @@ export function TranslationBar() {
           class="flex-row items-center justify-between bg-muted border-b border-border px-3 py-2"
           style={{ gap: 8, flexWrap: "wrap" }}
         >
-          <View class="flex-row items-center" style={{ gap: 6 }}>
-            <View
-              class="flex-row rounded-lg bg-secondary border border-border p-0.5"
-              style={{ gap: 2 }}
+          <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
+            <Icon icon={IconLanguages} size={15} tint={colors.primary} />
+            <SegmentedControl
+              size="sm"
+              value={translationMode()}
+              onValueChange={(next) => {
+                if (
+                  next === "original" ||
+                  next === "bilingual" ||
+                  next === "translated"
+                ) {
+                  setTranslationMode(
+                    next as TranslationMode,
+                    currentDocPath(),
+                    segments(),
+                  );
+                }
+              }}
             >
-              {MODES.map((m) => (
-                <Button
-                  testID={m.testID}
-                  selected={translationMode() === m.value}
-                  onPress={() =>
-                    setTranslationMode(m.value, currentDocPath(), segments())
-                  }
-                  class={
-                    translationMode() === m.value
-                      ? "px-2.5 py-1 rounded-md bg-card border border-border"
-                      : "px-2.5 py-1 rounded-md"
-                  }
-                >
-                  <Text
-                    class={
-                      translationMode() === m.value
-                        ? "text-foreground"
-                        : "text-muted-foreground"
-                    }
-                    style={{
-                      fontSize: 12,
-                      fontWeight: translationMode() === m.value ? 600 : 400,
-                    }}
-                  >
-                    {m.label}
-                  </Text>
-                </Button>
-              ))}
-            </View>
+              <SegmentedControlItem testID="tr-mode-original" value="original">
+                原文
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                testID="tr-mode-bilingual"
+                value="bilingual"
+              >
+                双语
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                testID="tr-mode-translated"
+                value="translated"
+              >
+                译文
+              </SegmentedControlItem>
+            </SegmentedControl>
 
-            <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+            <Badge
+              size="sm"
+              tone={
+                activeTranslationJob() &&
+                isActiveTranslationJobStatus(activeTranslationJob()!.status)
+                  ? "info"
+                  : "neutral"
+              }
+            >
               {activeTranslationJob() &&
               isActiveTranslationJobStatus(activeTranslationJob()!.status)
-                ? `后台翻译中 ${activeTranslationJob()!.doneCount}/${activeTranslationJob()!.totalCount}`
+                ? `后台翻译 ${activeTranslationJob()!.doneCount}/${activeTranslationJob()!.totalCount}`
                 : `已译 ${translatedCount()} / ${uniqueTotal()} 段`}
-            </Text>
+            </Badge>
           </View>
 
           {canWriteAi() ? (
@@ -106,41 +118,40 @@ export function TranslationBar() {
               isActiveTranslationJobStatus(activeTranslationJob()!.status) ? (
                 <Button
                   testID="btn-tr-cancel-job"
+                  variant="destructive"
+                  size="sm"
+                  icon={IconX}
                   onPress={() => void cancelActiveJob()}
-                  class="px-2.5 py-1 rounded-md bg-danger-soft border border-danger-border"
                 >
-                  <Text class="text-destructive" style={{ fontSize: 11 }}>
-                    取消任务
-                  </Text>
+                  取消任务
                 </Button>
               ) : translatedCount() < uniqueTotal() ? (
                 <Button
                   testID="btn-tr-bg-job"
-                  disabled={translationBusy()}
+                  variant="outline"
+                  size="sm"
+                  pending={translationBusy()}
                   onPress={() => {
                     const p = currentDocPath();
                     if (p) void startBackgroundTranslation(p, segments());
                   }}
-                  class="px-2.5 py-1 rounded-md bg-card border border-border"
                 >
-                  <Text class="text-foreground" style={{ fontSize: 11 }}>
-                    {translationBusy() ? "翻译中…" : "后台全篇翻译"}
-                  </Text>
+                  后台全篇翻译
                 </Button>
               ) : null}
 
               {translatedCount() > 0 ? (
                 <Button
                   testID="btn-tr-reset"
+                  variant="ghost"
+                  size="sm"
+                  icon={IconRefreshCw}
                   onPress={() => {
                     const p = currentDocPath();
                     if (p) void retranslateDoc(p, segments());
                   }}
-                  class="px-2.5 py-1 rounded-md bg-card border border-border"
                 >
-                  <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-                    重译
-                  </Text>
+                  重译
                 </Button>
               ) : null}
             </View>
@@ -187,7 +198,7 @@ export function TranslationSegmentView(props: {
               if (piece.kind === "code") {
                 return (
                   <Text
-                    class="bg-code-bg text-foreground"
+                    class="bg-muted text-foreground"
                     style={{ fontFamily: "monospace", fontSize: 13 }}
                   >
                     {` ${piece.text} `}
@@ -209,9 +220,12 @@ export function TranslationSegmentView(props: {
           </Text>
         </View>
       ) : status() === "loading" ? (
-        <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-          正在翻译该段…
-        </Text>
+        <View class="flex-row items-center" style={{ gap: 6 }}>
+          <Spinner diameter={12} tint={colors.primary} />
+          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            正在翻译该段…
+          </Text>
+        </View>
       ) : status() === "error" ? (
         <Text class="text-destructive" style={{ fontSize: 12 }}>
           该段翻译失败

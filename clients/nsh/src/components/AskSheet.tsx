@@ -1,5 +1,22 @@
-import { Scroll, signal, Text, View } from "nsh";
-import { Button, Input, Sheet, TextView } from "nsh/base";
+import { signal, Text, View } from "nsh";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Card,
+  CardContent,
+  Input,
+  Separator,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  Spinner,
+  TextView,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import {
   askContext,
   askError,
@@ -15,6 +32,14 @@ import {
 } from "../stores/askStore";
 import { authSession } from "../stores/authStore";
 import { askOpen, isDesktop } from "../stores/navStore";
+import {
+  IconAlertCircle,
+  IconBookmark,
+  IconSend,
+  IconSparkles,
+  IconTrash,
+  IconX,
+} from "../ui/icons";
 
 const QUICK_PROMPTS = [
   "总结这部分的核心要点",
@@ -25,8 +50,8 @@ const QUICK_PROMPTS = [
 function contextSummary(): string {
   const ctx = askContext();
   if (ctx.targetType === "text" && ctx.quote) {
-    const trimmed = ctx.quote.slice(0, 90);
-    return `引用原文：「${trimmed}${ctx.quote.length > 90 ? "…" : ""}」`;
+    const trimmed = ctx.quote.slice(0, 80);
+    return `引用原文：「${trimmed}${ctx.quote.length > 80 ? "…" : ""}」`;
   }
   if (ctx.targetType === "image") return `针对图片：${ctx.assetKey || "当前图片"}`;
   if (ctx.targetType === "mermaid") return "针对 Mermaid 图表";
@@ -46,57 +71,31 @@ export function AskSheet() {
   };
 
   return (
-    <Sheet
-      open={askOpen()}
-      side={isDesktop() ? "right" : "bottom"}
-      accessibilityLabel="AI 伴读助手"
-      onOpenChange={(e) => askOpen.set(e.open)}
-      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.36)" }}
-      popupClass="bg-card border-l border-border"
-      popupStyle={
-        isDesktop()
-          ? { width: 420, maxWidth: "92%", height: "100%" }
-          : { maxHeight: "82%", borderTopLeftRadius: 16, borderTopRightRadius: 16 }
-      }
-    >
-      <View testID="ask-sheet" class="flex-1">
-        <View class="flex-row items-center justify-between px-4 py-3 border-b border-border">
-          <View style={{ gap: 2 }}>
-            <Text
-              class="text-foreground"
-              style={{ fontSize: 15, fontWeight: 700 }}
-            >
-              AI 伴读
-            </Text>
-            <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-              {contextSummary()}
-            </Text>
-          </View>
-          <View class="flex-row items-center" style={{ gap: 6 }}>
+    <Sheet open={askOpen()} onOpenChange={(open) => askOpen.set(open)}>
+      <SheetContent
+        side={isDesktop() ? "right" : "bottom"}
+        accessibilityLabel="AI 伴读助手"
+        style={isDesktop() ? { width: 440, maxWidth: "94%" } : { maxHeight: "84%" }}
+      >
+        <SheetHeader
+          action={
             <Button
+              variant="outline"
+              size="sm"
               onPress={() => {
                 askContext.set({ targetType: "document" });
                 askTurns.set([]);
               }}
-              class="px-2.5 py-1 rounded-md bg-secondary border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 11 }}>
-                新对话
-              </Text>
+              新对话
             </Button>
-            <Button
-              testID="btn-close-ask"
-              onPress={() => askOpen.set(false)}
-              class="px-2.5 py-1 rounded-md bg-secondary border border-border"
-            >
-              <Text class="text-foreground" style={{ fontSize: 11 }}>
-                关闭
-              </Text>
-            </Button>
-          </View>
-        </View>
+          }
+        >
+          <SheetTitle>AI 伴读</SheetTitle>
+          <SheetDescription>{contextSummary()}</SheetDescription>
+        </SheetHeader>
 
-        <Scroll class="flex-1" contentStyle={{ padding: 14, gap: 12 }}>
+        <View testID="ask-sheet" style={{ gap: 12 }}>
           {askTurns().length === 0 && !askStreaming() ? (
             <View style={{ gap: 8 }}>
               <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
@@ -104,13 +103,12 @@ export function AskSheet() {
               </Text>
               {QUICK_PROMPTS.map((prompt) => (
                 <Button
+                  variant="outline"
+                  icon={IconSparkles}
                   onPress={() => void sendAskQuestion(prompt)}
-                  class="w-full px-3 py-2 rounded-xl bg-muted border border-border"
-                  style={{ alignItems: "flex-start" }}
+                  style={{ width: "100%", justifyContent: "flex-start" }}
                 >
-                  <Text class="text-foreground" style={{ fontSize: 13 }}>
-                    {prompt}
-                  </Text>
+                  {prompt}
                 </Button>
               ))}
             </View>
@@ -120,37 +118,35 @@ export function AskSheet() {
             <View style={{ gap: 8 }}>
               <View class="rounded-xl bg-accent px-3.5 py-2.5">
                 <Text
-                  class="text-accent-foreground"
+                  class="text-primary"
                   style={{ fontSize: 13, fontWeight: 600 }}
                 >
                   {turn.question}
                 </Text>
               </View>
-              <View
-                testID={`ask-answer-${idx}`}
-                class="rounded-xl bg-muted border border-border p-3"
-                style={{ gap: 8 }}
-              >
-                <TextView markdown={turn.answer} selectable={true} />
-                {!authSession()?.readOnly ? (
-                  <View class="flex-row justify-end">
-                    <Button
-                      testID={`btn-save-qa-${idx}`}
-                      onPress={() => {
-                        void saveTurnToQaHistory(turn).then(() => {
-                          savedIdx.set(idx);
-                          setTimeout(() => savedIdx.set(null), 1500);
-                        });
-                      }}
-                      class="px-2.5 py-1 rounded-md bg-card border border-border"
-                    >
-                      <Text class="text-foreground" style={{ fontSize: 11 }}>
+              <Card testID={`ask-answer-${idx}`}>
+                <CardContent style={{ gap: 10, paddingVertical: 12 }}>
+                  <TextView markdown={turn.answer} selectable={true} />
+                  {!authSession()?.readOnly ? (
+                    <View class="flex-row justify-end">
+                      <Button
+                        testID={`btn-save-qa-${idx}`}
+                        variant="outline"
+                        size="sm"
+                        icon={IconBookmark}
+                        onPress={() => {
+                          void saveTurnToQaHistory(turn).then(() => {
+                            savedIdx.set(idx);
+                            setTimeout(() => savedIdx.set(null), 1500);
+                          });
+                        }}
+                      >
                         {savedIdx() === idx ? "已存入问答历史" : "保存到问答历史"}
-                      </Text>
-                    </Button>
-                  </View>
-                ) : null}
-              </View>
+                      </Button>
+                    </View>
+                  ) : null}
+                </CardContent>
+              </Card>
             </View>
           ))}
 
@@ -158,43 +154,49 @@ export function AskSheet() {
             <View style={{ gap: 8 }}>
               <View class="rounded-xl bg-accent px-3.5 py-2.5">
                 <Text
-                  class="text-accent-foreground"
+                  class="text-primary"
                   style={{ fontSize: 13, fontWeight: 600 }}
                 >
                   {askStreamingQuestion()}
                 </Text>
               </View>
-              <View
-                testID="ask-streaming-box"
-                class="rounded-xl bg-muted border border-border p-3"
-              >
-                {askStreamingAnswer() ? (
-                  <TextView
-                    markdown={askStreamingAnswer()}
-                    options={{ streaming: true }}
-                  />
-                ) : (
-                  <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                    正在思考…
-                  </Text>
-                )}
-              </View>
+              <Card testID="ask-streaming-box">
+                <CardContent style={{ paddingVertical: 12 }}>
+                  {askStreamingAnswer() ? (
+                    <TextView
+                      markdown={askStreamingAnswer()}
+                      options={{ streaming: true }}
+                      streamingCaret={true}
+                    />
+                  ) : (
+                    <View class="flex-row items-center" style={{ gap: 8 }}>
+                      <Spinner diameter={14} tint={colors.primary} />
+                      <Text
+                        class="text-muted-foreground"
+                        style={{ fontSize: 12 }}
+                      >
+                        正在思考…
+                      </Text>
+                    </View>
+                  )}
+                </CardContent>
+              </Card>
             </View>
           ) : null}
 
           {askError() ? (
-            <View
+            <Alert
               testID="ask-error"
-              class="rounded-xl bg-danger-soft border border-danger-border px-3 py-2"
+              variant="destructive"
+              icon={IconAlertCircle}
             >
-              <Text class="text-destructive" style={{ fontSize: 12 }}>
-                {askError()}
-              </Text>
-            </View>
+              <AlertDescription>{askError()}</AlertDescription>
+            </Alert>
           ) : null}
 
           {qaHistory().length > 0 ? (
-            <View class="pt-3 border-t border-border" style={{ gap: 8 }}>
+            <View style={{ gap: 10, paddingTop: 8 }}>
+              <Separator />
               <Text
                 class="text-muted-foreground"
                 style={{ fontSize: 11, fontWeight: 600 }}
@@ -202,73 +204,75 @@ export function AskSheet() {
                 {`已保存的本文问答（${qaHistory().length}）`}
               </Text>
               {qaHistory().map((entry) => (
-                <View class="rounded-xl bg-card border border-border p-3" style={{ gap: 6 }}>
-                  <View class="flex-row items-center justify-between" style={{ gap: 6 }}>
-                    <Text
-                      class="text-foreground flex-1"
-                      style={{ fontSize: 12, fontWeight: 600 }}
+                <Card>
+                  <CardContent style={{ gap: 6, paddingVertical: 12 }}>
+                    <View
+                      class="flex-row items-center justify-between"
+                      style={{ gap: 6 }}
                     >
-                      {`问：${entry.question}`}
-                    </Text>
-                    {!authSession()?.readOnly ? (
-                      <Button
-                        onPress={() => void removeQaHistoryItem(entry.id)}
-                        class="px-2 py-0.5 rounded bg-danger-soft"
+                      <Text
+                        class="text-foreground flex-1"
+                        style={{ fontSize: 12, fontWeight: 600 }}
                       >
-                        <Text class="text-destructive" style={{ fontSize: 10 }}>
+                        {`问：${entry.question}`}
+                      </Text>
+                      {!authSession()?.readOnly ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={IconTrash}
+                          onPress={() => void removeQaHistoryItem(entry.id)}
+                        >
                           删除
-                        </Text>
-                      </Button>
-                    ) : null}
-                  </View>
-                  <Text class="text-muted-foreground" style={{ fontSize: 12, lineHeight: 18 }}>
-                    {entry.answer}
-                  </Text>
-                </View>
+                        </Button>
+                      ) : null}
+                    </View>
+                    <Text
+                      class="text-muted-foreground"
+                      style={{ fontSize: 12, lineHeight: 18 }}
+                    >
+                      {entry.answer}
+                    </Text>
+                  </CardContent>
+                </Card>
               ))}
             </View>
           ) : null}
-        </Scroll>
+        </View>
 
-        <View
-          class="flex-row items-center p-3 border-t border-border bg-card"
-          style={{ gap: 8 }}
-        >
-          <Input
-            testID="ask-input"
-            value={draft()}
-            placeholder="输入你的问题…"
-            onChange={(e) => draft.set(e.value)}
-            onSubmit={handleSend}
-            class="flex-1 px-3 py-2 rounded-xl bg-muted border border-border text-foreground"
-            style={{ fontSize: 13 }}
-          />
-          {askStreaming() ? (
-            <Button
-              testID="btn-ask-stop"
-              onPress={() => stopAskStream()}
-              class="px-3.5 py-2 rounded-xl bg-danger-soft border border-danger-border"
-            >
-              <Text class="text-destructive" style={{ fontSize: 12, fontWeight: 600 }}>
+        <SheetFooter>
+          <View class="w-full flex-row items-center" style={{ gap: 8 }}>
+            <Input
+              testID="ask-input"
+              value={draft()}
+              placeholder="输入你的问题…"
+              onValueChange={(v) => draft.set(v)}
+              onSubmit={handleSend}
+              style={{ flex: 1 }}
+            />
+            {askStreaming() ? (
+              <Button
+                testID="btn-ask-stop"
+                variant="destructive"
+                size="sm"
+                icon={IconX}
+                onPress={() => stopAskStream()}
+              >
                 停止
-              </Text>
-            </Button>
-          ) : (
-            <Button
-              testID="btn-ask-send"
-              onPress={handleSend}
-              class="px-3.5 py-2 rounded-xl bg-primary"
-            >
-              <Text
-                class="text-primary-foreground"
-                style={{ fontSize: 12, fontWeight: 600 }}
+              </Button>
+            ) : (
+              <Button
+                testID="btn-ask-send"
+                size="sm"
+                icon={IconSend}
+                onPress={handleSend}
               >
                 发送
-              </Text>
-            </Button>
-          )}
-        </View>
-      </View>
+              </Button>
+            )}
+          </View>
+        </SheetFooter>
+      </SheetContent>
     </Sheet>
   );
 }

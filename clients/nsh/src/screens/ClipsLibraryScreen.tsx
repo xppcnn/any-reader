@@ -1,5 +1,22 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Input,
+  SegmentedControl,
+  SegmentedControlItem,
+  Spinner,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import {
   detectClipSourceKind,
   type ClipReadFilter,
@@ -27,6 +44,17 @@ import {
   submitNewClip,
 } from "../stores/clipsStore";
 import { openDocument } from "../stores/readerStore";
+import {
+  IconAlertCircle,
+  IconArchive,
+  IconBookOpen,
+  IconLink,
+  IconRefreshCw,
+  IconSearch,
+  IconSparkles,
+  IconTag,
+  IconTrash,
+} from "../ui/icons";
 import { formatRelativeTime } from "../utils/progress";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -36,6 +64,15 @@ const STATUS_LABEL: Record<string, string> = {
   partial: "部分配图待补",
   failed: "抓取失败",
 };
+
+function statusTone(
+  status: string,
+): "neutral" | "info" | "success" | "warning" | "destructive" {
+  if (status === "ready") return "success";
+  if (status === "failed") return "destructive";
+  if (status === "partial") return "warning";
+  return "info";
+}
 
 function sourceBadge(url: string): string {
   const kind = detectClipSourceKind(url);
@@ -50,160 +87,152 @@ function ClipCard(props: { clip: ClipRecord }) {
   const canWrite = () => !authSession()?.readOnly;
 
   return (
-    <View
-      testID={`clip-card-${props.clip.id}`}
-      class="rounded-2xl bg-card border border-border p-4"
-      style={{ gap: 8 }}
-    >
-      <View class="flex-row items-start justify-between" style={{ gap: 10 }}>
-        <View class="flex-1" style={{ gap: 4 }}>
-          <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-            <View class="px-2 py-0.5 rounded bg-secondary">
-              <Text class="text-muted-foreground" style={{ fontSize: 10 }}>
+    <Card testID={`clip-card-${props.clip.id}`}>
+      <CardContent style={{ gap: 10, paddingVertical: 14 }}>
+        <View class="flex-row items-start justify-between" style={{ gap: 12 }}>
+          <View class="flex-1" style={{ gap: 4 }}>
+            <View
+              class="flex-row items-center"
+              style={{ gap: 6, flexWrap: "wrap" }}
+            >
+              <Badge size="sm" tone="neutral">
                 {sourceBadge(props.clip.sourceUrl)}
-              </Text>
-            </View>
-            <View class="px-2 py-0.5 rounded bg-accent">
-              <Text class="text-accent-foreground" style={{ fontSize: 10 }}>
+              </Badge>
+              <Badge size="sm" tone={statusTone(props.clip.status)}>
                 {STATUS_LABEL[props.clip.status] ?? props.clip.status}
+              </Badge>
+              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                {formatRelativeTime(props.clip.updatedAt)}
               </Text>
             </View>
+            <Text
+              class="text-foreground"
+              style={{ fontSize: 15, fontWeight: 600 }}
+            >
+              {props.clip.title || props.clip.sourceUrl}
+            </Text>
             <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-              {formatRelativeTime(props.clip.updatedAt)}
+              {props.clip.sourceUrl}
             </Text>
           </View>
-          <Text
-            class="text-foreground"
-            style={{ fontSize: 15, fontWeight: 700 }}
-          >
-            {props.clip.title || props.clip.sourceUrl}
-          </Text>
-          <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-            {props.clip.sourceUrl}
-          </Text>
-        </View>
 
-        {props.clip.filePath ? (
-          <Button
-            testID={`btn-open-clip-${props.clip.id}`}
-            onPress={() => void openDocument(props.clip.filePath)}
-            class="px-3 py-1.5 rounded-lg bg-primary"
-          >
-            <Text
-              class="text-primary-foreground"
-              style={{ fontSize: 12, fontWeight: 600 }}
+          {props.clip.filePath ? (
+            <Button
+              testID={`btn-open-clip-${props.clip.id}`}
+              size="sm"
+              icon={IconBookOpen}
+              onPress={() => void openDocument(props.clip.filePath)}
             >
               阅读
-            </Text>
-          </Button>
-        ) : null}
-      </View>
-
-      {props.clip.error ? (
-        <Text class="text-destructive" style={{ fontSize: 12 }}>
-          {props.clip.error}
-        </Text>
-      ) : null}
-
-      <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-        {(props.clip.tags ?? []).map((tag) => (
-          <View class="px-2 py-0.5 rounded-full bg-secondary border border-border">
-            <Text class="text-foreground" style={{ fontSize: 11 }}>
-              {`#${tag}`}
-            </Text>
-          </View>
-        ))}
-
-        {canWrite() ? (
-          <Button
-            testID={`btn-edit-tags-${props.clip.id}`}
-            onPress={() => {
-              tagDraft.set((props.clip.tags ?? []).join(", "));
-              editingTags.update((v) => !v);
-            }}
-            class="px-2 py-0.5 rounded-md bg-muted border border-border"
-          >
-            <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-              编辑标签
-            </Text>
-          </Button>
-        ) : null}
-
-        {canWrite() && authSession()?.features.ai ? (
-          <Button
-            onPress={() => void runAutoTagClip(props.clip.id)}
-            class="px-2 py-0.5 rounded-md bg-accent"
-          >
-            <Text class="text-accent-foreground" style={{ fontSize: 11 }}>
-              AI 补标
-            </Text>
-          </Button>
-        ) : null}
-
-        {canWrite() && props.clip.status === "failed" ? (
-          <Button
-            onPress={() => void runClipAction(props.clip.id, "retry")}
-            class="px-2 py-0.5 rounded-md bg-secondary border border-border"
-          >
-            <Text class="text-foreground" style={{ fontSize: 11 }}>
-              重试
-            </Text>
-          </Button>
-        ) : null}
-
-        {canWrite() ? (
-          <Button
-            onPress={() =>
-              void runClipAction(
-                props.clip.id,
-                props.clip.archivedAt ? "unarchive" : "archive",
-              )
-            }
-            class="px-2 py-0.5 rounded-md bg-secondary border border-border"
-          >
-            <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
-              {props.clip.archivedAt ? "取消归档" : "归档"}
-            </Text>
-          </Button>
-        ) : null}
-
-        {canWrite() ? (
-          <Button
-            onPress={() => void runClipAction(props.clip.id, "delete")}
-            class="px-2 py-0.5 rounded-md bg-danger-soft"
-          >
-            <Text class="text-destructive" style={{ fontSize: 11 }}>
-              删除
-            </Text>
-          </Button>
-        ) : null}
-      </View>
-
-      {editingTags() ? (
-        <View class="flex-row items-center pt-1" style={{ gap: 6 }}>
-          <Input
-            testID={`input-tags-${props.clip.id}`}
-            value={tagDraft()}
-            placeholder="多个标签用逗号分隔，如 AI, Rust"
-            onChange={(e) => tagDraft.set(e.value)}
-            class="flex-1 px-2.5 py-1.5 rounded-lg bg-muted border border-border text-foreground"
-            style={{ fontSize: 12 }}
-          />
-          <Button
-            testID={`btn-save-tags-${props.clip.id}`}
-            onPress={async () => {
-              await saveClipTagInput(props.clip.id, tagDraft());
-              editingTags.set(false);
-            }}
-            class="px-3 py-1.5 rounded-lg bg-primary"
-          >
-            <Text class="text-primary-foreground" style={{ fontSize: 11 }}>
-              保存
-            </Text>
-          </Button>
+            </Button>
+          ) : null}
         </View>
-      ) : null}
-    </View>
+
+        {props.clip.error ? (
+          <Text class="text-destructive" style={{ fontSize: 12 }}>
+            {props.clip.error}
+          </Text>
+        ) : null}
+
+        <View
+          class="flex-row items-center"
+          style={{ gap: 6, flexWrap: "wrap" }}
+        >
+          {(props.clip.tags ?? []).map((tag) => (
+            <Badge size="sm" tone="info" variant="outline">
+              {`#${tag}`}
+            </Badge>
+          ))}
+
+          {canWrite() ? (
+            <Button
+              testID={`btn-edit-tags-${props.clip.id}`}
+              variant="ghost"
+              size="sm"
+              icon={IconTag}
+              onPress={() => {
+                tagDraft.set((props.clip.tags ?? []).join(", "));
+                editingTags.update((v) => !v);
+              }}
+            >
+              标签
+            </Button>
+          ) : null}
+
+          {canWrite() && authSession()?.features.ai ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={IconSparkles}
+              onPress={() => void runAutoTagClip(props.clip.id)}
+            >
+              AI 补标
+            </Button>
+          ) : null}
+
+          {canWrite() && props.clip.status === "failed" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              icon={IconRefreshCw}
+              onPress={() => void runClipAction(props.clip.id, "retry")}
+            >
+              重试
+            </Button>
+          ) : null}
+
+          {canWrite() ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={IconArchive}
+              onPress={() =>
+                void runClipAction(
+                  props.clip.id,
+                  props.clip.archivedAt ? "unarchive" : "archive",
+                )
+              }
+            >
+              {props.clip.archivedAt ? "取消归档" : "归档"}
+            </Button>
+          ) : null}
+
+          {canWrite() ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={IconTrash}
+              onPress={() => void runClipAction(props.clip.id, "delete")}
+            >
+              删除
+            </Button>
+          ) : null}
+        </View>
+
+        {editingTags() ? (
+          <View class="flex-row items-center" style={{ gap: 8 }}>
+            <Input
+              testID={`input-tags-${props.clip.id}`}
+              size="sm"
+              value={tagDraft()}
+              placeholder="多个标签用逗号分隔，如 AI, Rust"
+              onValueChange={(v) => tagDraft.set(v)}
+              style={{ flex: 1 }}
+            />
+            <Button
+              testID={`btn-save-tags-${props.clip.id}`}
+              size="sm"
+              onPress={async () => {
+                await saveClipTagInput(props.clip.id, tagDraft());
+                editingTags.set(false);
+              }}
+            >
+              保存
+            </Button>
+          </View>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -234,9 +263,9 @@ export function ClipsLibraryScreen() {
     <Scroll
       testID="clips-screen"
       class="flex-1 bg-background"
-      contentStyle={{ padding: 20, alignItems: "center" }}
+      contentStyle={{ padding: 24, alignItems: "center" }}
     >
-      <View class="w-full" style={{ maxWidth: 960, gap: 16 }}>
+      <View class="w-full" style={{ maxWidth: 980, gap: 16 }}>
         <View
           class="flex-row items-center justify-between"
           style={{ gap: 10, flexWrap: "wrap" }}
@@ -253,58 +282,28 @@ export function ClipsLibraryScreen() {
             </Text>
           </View>
 
-          <View class="flex-row items-center" style={{ gap: 6 }}>
-            <Button
-              onPress={() => {
-                clipsArchivedFilter.set("active");
-                void loadClips();
-              }}
-              class={
-                clipsArchivedFilter() === "active"
-                  ? "px-3 py-1.5 rounded-lg bg-primary"
-                  : "px-3 py-1.5 rounded-lg bg-card border border-border"
-              }
-            >
-              <Text
-                class={
-                  clipsArchivedFilter() === "active"
-                    ? "text-primary-foreground"
-                    : "text-foreground"
+          <View class="flex-row items-center" style={{ gap: 8 }}>
+            <SegmentedControl
+              size="sm"
+              value={clipsArchivedFilter()}
+              onValueChange={(next) => {
+                if (next === "active" || next === "archived") {
+                  clipsArchivedFilter.set(next);
+                  void loadClips();
                 }
-                style={{ fontSize: 12 }}
-              >
-                活跃
-              </Text>
-            </Button>
-            <Button
-              onPress={() => {
-                clipsArchivedFilter.set("archived");
-                void loadClips();
               }}
-              class={
-                clipsArchivedFilter() === "archived"
-                  ? "px-3 py-1.5 rounded-lg bg-primary"
-                  : "px-3 py-1.5 rounded-lg bg-card border border-border"
-              }
             >
-              <Text
-                class={
-                  clipsArchivedFilter() === "archived"
-                    ? "text-primary-foreground"
-                    : "text-foreground"
-                }
-                style={{ fontSize: 12 }}
-              >
-                归档
-              </Text>
-            </Button>
+              <SegmentedControlItem value="active">活跃</SegmentedControlItem>
+              <SegmentedControlItem value="archived">归档</SegmentedControlItem>
+            </SegmentedControl>
             <Button
+              variant="outline"
+              size="sm"
+              icon={IconRefreshCw}
+              pending={clipsLoading()}
               onPress={() => void loadClips()}
-              class="px-3 py-1.5 rounded-lg bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                刷新
-              </Text>
+              刷新
             </Button>
           </View>
         </View>
@@ -317,159 +316,116 @@ export function ClipsLibraryScreen() {
               placeholder="粘贴网页、公众号或 X 链接，立即抓取入库…"
               autoCapitalize="none"
               autoCorrect={false}
-              onChange={(e) => urlDraft.set(e.value)}
+              onValueChange={(v) => urlDraft.set(v)}
               onSubmit={() => void handleCreate()}
-              class="flex-1 px-3.5 py-2.5 rounded-xl bg-card border border-border text-foreground"
-              style={{ fontSize: 14 }}
+              style={{ flex: 1 }}
             />
             <Button
               testID="btn-submit-clip"
-              disabled={clipsSubmitting()}
+              icon={IconLink}
+              pending={clipsSubmitting()}
               onPress={() => void handleCreate()}
-              class="px-4 py-2.5 rounded-xl bg-primary"
             >
-              <Text
-                class="text-primary-foreground"
-                style={{ fontSize: 13, fontWeight: 600 }}
-              >
-                {clipsSubmitting() ? "提交中…" : "收藏链接"}
-              </Text>
+              收藏链接
             </Button>
           </View>
         ) : null}
 
-        {/* Filter Bar */}
-        <View style={{ gap: 8 }}>
+        <View style={{ gap: 10 }}>
           <View class="flex-row" style={{ gap: 8 }}>
             <Input
               testID="clips-search"
+              size="sm"
               value={clipsQuery()}
               placeholder="搜索剪藏标题或来源…"
               autoCapitalize="none"
-              onChange={(e) => clipsQuery.set(e.value)}
+              onValueChange={(v) => clipsQuery.set(v)}
               onSubmit={() => void loadClips()}
-              class="flex-1 px-3 py-2 rounded-xl bg-card border border-border text-foreground"
-              style={{ fontSize: 13 }}
+              style={{ flex: 1 }}
             />
             <Button
+              variant="outline"
+              size="sm"
+              icon={IconSearch}
               onPress={() => void loadClips()}
-              class="px-3.5 py-2 rounded-xl bg-secondary border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                筛选
-              </Text>
+              筛选
             </Button>
           </View>
 
-          <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+          <View
+            class="flex-row items-center"
+            style={{ gap: 6, flexWrap: "wrap" }}
+          >
             {sources.map((s) => (
               <Button
+                variant={clipsSourceFilter() === s.value ? "secondary" : "outline"}
+                size="sm"
                 onPress={() => {
                   clipsSourceFilter.set(s.value);
                   void loadClips();
                 }}
-                class={
-                  clipsSourceFilter() === s.value
-                    ? "px-2.5 py-1 rounded-full bg-accent border border-primary"
-                    : "px-2.5 py-1 rounded-full bg-card border border-border"
-                }
               >
-                <Text class="text-foreground" style={{ fontSize: 11 }}>
-                  {s.label}
-                </Text>
+                {s.label}
               </Button>
             ))}
             {reads.map((r) => (
               <Button
+                variant={clipsReadFilter() === r.value ? "secondary" : "outline"}
+                size="sm"
                 onPress={() => {
                   clipsReadFilter.set(r.value);
                   void loadClips();
                 }}
-                class={
-                  clipsReadFilter() === r.value
-                    ? "px-2.5 py-1 rounded-full bg-accent border border-primary"
-                    : "px-2.5 py-1 rounded-full bg-card border border-border"
-                }
               >
-                <Text class="text-foreground" style={{ fontSize: 11 }}>
-                  {r.label}
-                </Text>
+                {r.label}
               </Button>
             ))}
           </View>
 
           {clipsTags().length > 0 ? (
-            <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+            <View
+              class="flex-row items-center"
+              style={{ gap: 6, flexWrap: "wrap" }}
+            >
               <Button
+                variant={
+                  !clipsSelectedTag() && !clipsUntaggedOnly()
+                    ? "default"
+                    : "outline"
+                }
+                size="sm"
                 onPress={() => {
                   clipsSelectedTag.set(null);
                   clipsUntaggedOnly.set(false);
                   void loadClips();
                 }}
-                class={
-                  !clipsSelectedTag() && !clipsUntaggedOnly()
-                    ? "px-2.5 py-1 rounded-full bg-primary"
-                    : "px-2.5 py-1 rounded-full bg-card border border-border"
-                }
               >
-                <Text
-                  class={
-                    !clipsSelectedTag() && !clipsUntaggedOnly()
-                      ? "text-primary-foreground"
-                      : "text-foreground"
-                  }
-                  style={{ fontSize: 11 }}
-                >
-                  全部标签
-                </Text>
+                全部标签
               </Button>
               <Button
+                variant={clipsUntaggedOnly() ? "default" : "outline"}
+                size="sm"
                 onPress={() => {
                   clipsSelectedTag.set(null);
                   clipsUntaggedOnly.set(true);
                   void loadClips();
                 }}
-                class={
-                  clipsUntaggedOnly()
-                    ? "px-2.5 py-1 rounded-full bg-primary"
-                    : "px-2.5 py-1 rounded-full bg-card border border-border"
-                }
               >
-                <Text
-                  class={
-                    clipsUntaggedOnly()
-                      ? "text-primary-foreground"
-                      : "text-foreground"
-                  }
-                  style={{ fontSize: 11 }}
-                >
-                  未打标
-                </Text>
+                未打标
               </Button>
               {clipsTags().map((t) => (
                 <Button
                   testID={`clip-tag-filter-${t.name}`}
+                  variant={clipsSelectedTag() === t.name ? "default" : "outline"}
+                  size="sm"
                   onPress={() => {
                     clipsUntaggedOnly.set(false);
                     clipsSelectedTag.set(t.name);
                     void loadClips();
                   }}
-                  class={
-                    clipsSelectedTag() === t.name
-                      ? "px-2.5 py-1 rounded-full bg-primary"
-                      : "px-2.5 py-1 rounded-full bg-card border border-border"
-                  }
                 >
-                  <Text
-                    class={
-                      clipsSelectedTag() === t.name
-                        ? "text-primary-foreground"
-                        : "text-foreground"
-                    }
-                    style={{ fontSize: 11 }}
-                  >
-                    {`#${t.name} (${t.count})`}
-                  </Text>
+                  {`#${t.name} (${t.count})`}
                 </Button>
               ))}
             </View>
@@ -477,28 +433,34 @@ export function ClipsLibraryScreen() {
         </View>
 
         {clipsError() ? (
-          <View
+          <Alert
             testID="clips-error"
-            class="rounded-xl bg-danger-soft border border-danger-border px-4 py-3"
+            variant="destructive"
+            icon={IconAlertCircle}
           >
-            <Text class="text-destructive" style={{ fontSize: 13 }}>
-              {clipsError()}
-            </Text>
-          </View>
+            <AlertDescription>{clipsError()}</AlertDescription>
+          </Alert>
         ) : null}
 
         {clipsLoading() && clipsList().length === 0 ? (
-          <View class="py-10 items-center">
+          <View class="py-12 items-center justify-center" style={{ gap: 10 }}>
+            <Spinner tint={colors.primary} />
             <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
               正在加载剪藏…
             </Text>
           </View>
         ) : clipsList().length === 0 ? (
-          <View class="rounded-2xl bg-card border border-border p-8 items-center">
-            <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-              当前筛选条件下暂无剪藏内容。
-            </Text>
-          </View>
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon" icon={IconLink} />
+                <EmptyTitle>当前条件下暂无剪藏</EmptyTitle>
+                <EmptyDescription>
+                  在上方粘贴网页、公众号或 X 链接即可抓取为离线 Markdown。
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </Card>
         ) : (
           <View style={{ gap: 10 }}>
             {clipsList().map((clip) => (

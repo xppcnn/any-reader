@@ -1,6 +1,19 @@
 import { mount, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { Window } from "nsh/desktop";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Spinner,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import { LoginScreen } from "./src/screens/LoginScreen";
 import { ShellScreen } from "./src/screens/ShellScreen";
 import {
@@ -20,6 +33,8 @@ import {
   registerOfflineDocHook,
   registerTextDecoder,
 } from "./src/stores/readerStore";
+import { IconAlertCircle, IconRefreshCw } from "./src/ui/icons";
+import { applyAnyReaderTheme } from "./src/ui/theme";
 
 function DegradedScreen() {
   return (
@@ -27,58 +42,56 @@ function DegradedScreen() {
       testID="degraded-banner"
       class="flex-1 bg-background items-center justify-center p-6"
     >
-      <View
-        class="w-full bg-card border border-border rounded-2xl p-6"
-        style={{ maxWidth: 420, gap: 14 }}
-      >
-        <Text
-          class="text-foreground"
-          style={{ fontSize: 18, fontWeight: 700 }}
-        >
-          暂时无法验证会话
-        </Text>
-        <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-          {degradedMessage() ?? "服务端暂不可用，本地凭据已保留，请稍后重试。"}
-        </Text>
-        <View class="flex-row" style={{ gap: 10 }}>
+      <Card style={{ width: "100%", maxWidth: 440 }}>
+        <CardHeader>
+          <CardTitle>暂时无法验证会话</CardTitle>
+          <CardDescription>
+            服务端鉴权暂不可用，本地已保存的访问令牌保持完好。
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Alert icon={IconAlertCircle}>
+            <AlertTitle>连接受阻</AlertTitle>
+            <AlertDescription>
+              {degradedMessage() ?? "服务端暂不可用，本地凭据已保留，请稍后重试。"}
+            </AlertDescription>
+          </Alert>
+        </CardContent>
+        <CardFooter style={{ gap: 10 }}>
           <Button
             testID="btn-retry-auth"
+            icon={IconRefreshCw}
             onPress={() => {
               void bootstrapAuth();
             }}
-            class="flex-1 items-center py-2.5 rounded-lg bg-primary"
+            style={{ flex: 1 }}
           >
-            <Text
-              class="text-primary-foreground"
-              style={{ fontSize: 13, fontWeight: 600 }}
-            >
-              重试连接
-            </Text>
+            重试连接
           </Button>
           <Button
             testID="btn-degraded-relogin"
+            variant="outline"
             onPress={() => {
               void clearDegradedAndRelogin();
             }}
-            class="flex-1 items-center py-2.5 rounded-lg bg-secondary border border-border"
+            style={{ flex: 1 }}
           >
-            <Text
-              class="text-foreground"
-              style={{ fontSize: 13, fontWeight: 600 }}
-            >
-              重新登录
-            </Text>
+            重新登录
           </Button>
-        </View>
-      </View>
+        </CardFooter>
+      </Card>
     </View>
   );
 }
 
 function BootScreen() {
   return (
-    <View class="flex-1 bg-background items-center justify-center p-6">
-      <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
+    <View
+      class="flex-1 bg-background items-center justify-center p-6"
+      style={{ gap: 12 }}
+    >
+      <Spinner tint={colors.primary} />
+      <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
         正在连接 Any Reader 服务器…
       </Text>
     </View>
@@ -86,6 +99,9 @@ function BootScreen() {
 }
 
 function App() {
+  // Apply Any Reader Warm Paper / Ink Night theme on shadcn-nsh
+  applyAnyReaderTheme();
+
   // Wire native Rust GB18030 decoder, SQLite offline cache, and URL-scheme clip handler
   registerTextDecoder(decodeTextBytesNative);
   registerOfflineDocHook({

@@ -1,5 +1,19 @@
 import { Clipboard, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Card,
+  CardContent,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Input,
+  Spinner,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import {
   globalAnnotations,
   globalAnnotationsError,
@@ -10,6 +24,15 @@ import {
 } from "../stores/annotationsStore";
 import { authSession } from "../stores/authStore";
 import { openDocument } from "../stores/readerStore";
+import {
+  IconAlertCircle,
+  IconBookOpen,
+  IconCopy,
+  IconHighlighter,
+  IconRefreshCw,
+  IconSearch,
+  IconTrash,
+} from "../ui/icons";
 import { buildAnnotationsMarkdown } from "../utils/annotations";
 import { formatRelativeTime } from "../utils/progress";
 
@@ -27,9 +50,9 @@ export function AnnotationsScreen() {
     <Scroll
       testID="annotations-screen"
       class="flex-1 bg-background"
-      contentStyle={{ padding: 20, alignItems: "center" }}
+      contentStyle={{ padding: 24, alignItems: "center" }}
     >
-      <View class="w-full" style={{ maxWidth: 900, gap: 16 }}>
+      <View class="w-full" style={{ maxWidth: 920, gap: 16 }}>
         <View
           class="flex-row items-center justify-between"
           style={{ gap: 10, flexWrap: "wrap" }}
@@ -49,6 +72,9 @@ export function AnnotationsScreen() {
             {globalAnnotations().length > 0 ? (
               <Button
                 testID="btn-export-all-anns"
+                variant="outline"
+                size="sm"
+                icon={IconCopy}
                 onPress={() => {
                   const md = buildAnnotationsMarkdown(globalAnnotations());
                   void Clipboard.writeText(md).then(() => {
@@ -56,20 +82,18 @@ export function AnnotationsScreen() {
                     setTimeout(() => exported.set(false), 1800);
                   });
                 }}
-                class="px-3 py-1.5 rounded-lg bg-card border border-border"
               >
-                <Text class="text-foreground" style={{ fontSize: 12 }}>
-                  {exported() ? "已复制 Markdown" : "导出全部 Markdown"}
-                </Text>
+                {exported() ? "已复制 Markdown" : "导出全部 Markdown"}
               </Button>
             ) : null}
             <Button
+              variant="outline"
+              size="sm"
+              icon={IconRefreshCw}
+              pending={globalAnnotationsLoading()}
               onPress={() => void loadGlobalAnnotations()}
-              class="px-3 py-1.5 rounded-lg bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                刷新
-              </Text>
+              刷新
             </Button>
           </View>
         </View>
@@ -80,116 +104,113 @@ export function AnnotationsScreen() {
             value={globalAnnotationsQuery()}
             placeholder="搜索原文摘录或笔记关键词…"
             autoCapitalize="none"
-            onChange={(e) => globalAnnotationsQuery.set(e.value)}
+            onValueChange={(v) => globalAnnotationsQuery.set(v)}
             onSubmit={() => void loadGlobalAnnotations()}
-            class="flex-1 px-3.5 py-2 rounded-xl bg-card border border-border text-foreground"
-            style={{ fontSize: 14 }}
+            style={{ flex: 1 }}
           />
           <Button
             testID="btn-annotations-search"
+            icon={IconSearch}
             onPress={() => void loadGlobalAnnotations()}
-            class="px-4 py-2 rounded-xl bg-primary"
           >
-            <Text
-              class="text-primary-foreground"
-              style={{ fontSize: 13, fontWeight: 600 }}
-            >
-              搜索
-            </Text>
+            搜索
           </Button>
         </View>
 
         {globalAnnotationsError() ? (
-          <View class="rounded-xl bg-danger-soft border border-danger-border px-4 py-3">
-            <Text class="text-destructive" style={{ fontSize: 13 }}>
-              {globalAnnotationsError()}
-            </Text>
-          </View>
+          <Alert variant="destructive" icon={IconAlertCircle}>
+            <AlertDescription>{globalAnnotationsError()}</AlertDescription>
+          </Alert>
         ) : null}
 
         {globalAnnotationsLoading() && globalAnnotations().length === 0 ? (
-          <View class="py-10 items-center">
+          <View class="py-12 items-center justify-center" style={{ gap: 10 }}>
+            <Spinner tint={colors.primary} />
             <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
               正在加载摘录…
             </Text>
           </View>
         ) : globalAnnotations().length === 0 ? (
-          <View class="rounded-2xl bg-card border border-border p-8 items-center">
-            <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-              还没有任何摘录，阅读时划选文字即可保存。
-            </Text>
-          </View>
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon" icon={IconHighlighter} />
+                <EmptyTitle>还没有任何摘录</EmptyTitle>
+                <EmptyDescription>
+                  在阅读任意 Markdown、纯文本或 PDF 文档时划选内容即可保存到这里。
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </Card>
         ) : (
           <View style={{ gap: 10 }}>
             {globalAnnotations().map((ann) => (
-              <View
-                testID={`global-ann-${ann.id}`}
-                class="rounded-2xl bg-card border border-border p-4"
-                style={{ gap: 8 }}
-              >
-                <View
-                  class="flex-row items-center justify-between"
-                  style={{ gap: 8 }}
-                >
-                  <View class="flex-row items-center flex-1" style={{ gap: 6 }}>
+              <Card testID={`global-ann-${ann.id}`}>
+                <CardContent style={{ gap: 8, paddingVertical: 14 }}>
+                  <View
+                    class="flex-row items-center justify-between"
+                    style={{ gap: 8 }}
+                  >
                     <View
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        backgroundColor: COLOR_DOT[ann.color] ?? "#e6b84c",
-                      }}
-                    />
-                    <Text
-                      class="text-muted-foreground flex-1"
-                      style={{ fontSize: 12 }}
+                      class="flex-row items-center flex-1"
+                      style={{ gap: 6 }}
                     >
-                      {`${ann.docPath} · ${formatRelativeTime(ann.updatedAt)}`}
-                    </Text>
-                  </View>
-                  <View class="flex-row items-center" style={{ gap: 6 }}>
-                    <Button
-                      testID={`btn-open-ann-${ann.id}`}
-                      onPress={() =>
-                        void openDocument(ann.docPath, {
-                          targetAnchor: ann.blockAnchor || undefined,
-                        })
-                      }
-                      class="px-2.5 py-1 rounded-md bg-accent"
-                    >
+                      <View
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 4,
+                          backgroundColor: COLOR_DOT[ann.color] ?? "#e6b84c",
+                        }}
+                      />
                       <Text
-                        class="text-accent-foreground"
-                        style={{ fontSize: 11, fontWeight: 600 }}
+                        class="text-muted-foreground flex-1"
+                        style={{ fontSize: 12 }}
+                      >
+                        {`${ann.docPath} · ${formatRelativeTime(ann.updatedAt)}`}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center" style={{ gap: 6 }}>
+                      <Button
+                        testID={`btn-open-ann-${ann.id}`}
+                        variant="secondary"
+                        size="sm"
+                        icon={IconBookOpen}
+                        onPress={() =>
+                          void openDocument(ann.docPath, {
+                            targetAnchor: ann.blockAnchor || undefined,
+                          })
+                        }
                       >
                         打开原文
-                      </Text>
-                    </Button>
-                    {!authSession()?.readOnly ? (
-                      <Button
-                        onPress={() => void removeAnnotationItem(ann.id)}
-                        class="px-2.5 py-1 rounded-md bg-danger-soft"
-                      >
-                        <Text class="text-destructive" style={{ fontSize: 11 }}>
-                          删除
-                        </Text>
                       </Button>
-                    ) : null}
+                      {!authSession()?.readOnly ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={IconTrash}
+                          onPress={() => void removeAnnotationItem(ann.id)}
+                        >
+                          删除
+                        </Button>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
 
-                <Text
-                  class="text-foreground border-l-2 border-primary pl-3"
-                  style={{ fontSize: 14, lineHeight: 22 }}
-                >
-                  {ann.quote || ann.assetKey}
-                </Text>
-
-                {ann.note ? (
-                  <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-                    {`笔记：${ann.note}`}
+                  <Text
+                    class="text-foreground border-l-2 border-primary pl-3"
+                    style={{ fontSize: 14, lineHeight: 22 }}
+                  >
+                    {ann.quote || ann.assetKey}
                   </Text>
-                ) : null}
-              </View>
+
+                  {ann.note ? (
+                    <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
+                      {`笔记：${ann.note}`}
+                    </Text>
+                  ) : null}
+                </CardContent>
+              </Card>
             ))}
           </View>
         )}

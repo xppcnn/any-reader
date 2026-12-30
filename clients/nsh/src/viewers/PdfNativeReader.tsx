@@ -8,7 +8,18 @@ import {
   View,
   type Bounds,
 } from "nsh";
-import { Button, Input } from "nsh/base";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  Input,
+  Pressable,
+  SegmentedControl,
+  SegmentedControlItem,
+  Spinner,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import { fetchFileBytes } from "../services/http";
 import {
   getOfflineCacheDir,
@@ -30,6 +41,14 @@ import {
   docSavedProgress,
   reportReadingProgress,
 } from "../stores/readerStore";
+import {
+  IconAlertCircle,
+  IconArrowLeft,
+  IconArrowRight,
+  IconBookmark,
+  IconSearch,
+  IconSparkles,
+} from "../ui/icons";
 import type { SelectionTrigger } from "./MdReader";
 
 export interface PdfNativeReaderProps {
@@ -194,7 +213,6 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
     }
   };
 
-  // Approach A: PanResponder drag on rendered page -> PDFium select_range 0px-offset highlight rects
   const pan = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -251,85 +269,79 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
         class="flex-row items-center justify-between bg-muted border-b border-border px-3 py-2"
         style={{ gap: 8, flexWrap: "wrap" }}
       >
-        <View class="flex-row items-center" style={{ gap: 6 }}>
+        <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
           <Button
             testID="pdf-prev-page"
+            variant="outline"
+            size="sm"
+            icon={IconArrowLeft}
             disabled={currentPage() <= 1}
             onPress={() => goToPage(currentPage() - 1)}
-            class="px-2.5 py-1 rounded-md bg-card border border-border disabled:opacity-50"
           >
-            <Text class="text-foreground" style={{ fontSize: 12 }}>
-              上一页
-            </Text>
+            上一页
           </Button>
-          <Text
-            testID="pdf-page-indicator"
-            class="text-foreground"
-            style={{ fontSize: 12, fontWeight: 600 }}
-          >
-            {`第 ${currentPage()} / ${pageCount()} 页`}
-          </Text>
+          <Badge testID="pdf-page-indicator" size="md" tone="neutral">
+            {`${currentPage()} / ${pageCount()}`}
+          </Badge>
           <Button
             testID="pdf-next-page"
+            variant="outline"
+            size="sm"
+            icon={IconArrowRight}
             disabled={currentPage() >= pageCount()}
             onPress={() => goToPage(currentPage() + 1)}
-            class="px-2.5 py-1 rounded-md bg-card border border-border disabled:opacity-50"
           >
-            <Text class="text-foreground" style={{ fontSize: 12 }}>
-              下一页
-            </Text>
+            下一页
           </Button>
 
-          {[100, 150, 200].map((z) => (
-            <Button
-              onPress={() => {
+          <SegmentedControl
+            size="sm"
+            value={String(zoomPercent())}
+            onValueChange={(next) => {
+              const z = Number(next);
+              if (z === 100 || z === 150 || z === 200) {
                 zoomPercent.set(z);
                 if (localPdfPath()) {
                   renderCurrentPage(localPdfPath(), currentPage(), z);
                 }
-              }}
-              class={
-                zoomPercent() === z
-                  ? "px-2 py-1 rounded-md bg-accent border border-primary"
-                  : "px-2 py-1 rounded-md bg-card border border-border"
               }
-            >
-              <Text class="text-foreground" style={{ fontSize: 11 }}>
-                {`${z}%`}
-              </Text>
-            </Button>
-          ))}
+            }}
+          >
+            <SegmentedControlItem value="100">100%</SegmentedControlItem>
+            <SegmentedControlItem value="150">150%</SegmentedControlItem>
+            <SegmentedControlItem value="200">200%</SegmentedControlItem>
+          </SegmentedControl>
         </View>
 
         <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
           <Input
             testID="pdf-search-input"
+            size="sm"
             value={searchQuery()}
             placeholder="搜 PDF 全文…"
-            onChange={(e) => searchQuery.set(e.value)}
+            onValueChange={(v) => searchQuery.set(v)}
             onSubmit={runSearch}
-            class="px-2.5 py-1 rounded-md bg-card border border-border text-foreground"
-            style={{ width: 140, fontSize: 12 }}
+            style={{ width: 150 }}
           />
           <Button
             testID="pdf-search-btn"
+            variant="outline"
+            size="sm"
+            icon={IconSearch}
             onPress={runSearch}
-            class="px-2.5 py-1 rounded-md bg-card border border-border"
           >
-            <Text class="text-foreground" style={{ fontSize: 11 }}>
-              {searchHits().length > 0 ? `命中 ${searchHits().length}` : "搜索"}
-            </Text>
+            {searchHits().length > 0 ? `命中 ${searchHits().length}` : "搜索"}
           </Button>
 
           {bookmarks().length > 0 ? (
             <Button
               testID="pdf-bookmarks-btn"
+              variant={bookmarksOpen() ? "secondary" : "outline"}
+              size="sm"
+              icon={IconBookmark}
               onPress={() => bookmarksOpen.update((v) => !v)}
-              class="px-2.5 py-1 rounded-md bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 11 }}>
-                {`书签 (${bookmarks().length})`}
-              </Text>
+              {`书签 (${bookmarks().length})`}
             </Button>
           ) : null}
 
@@ -338,15 +350,11 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
           props.onAskPdfPage ? (
             <Button
               testID="pdf-ask-page"
+              size="sm"
+              icon={IconSparkles}
               onPress={handleAskThisPage}
-              class="px-2.5 py-1 rounded-md bg-primary"
             >
-              <Text
-                class="text-primary-foreground"
-                style={{ fontSize: 11, fontWeight: 600 }}
-              >
-                问这一页
-              </Text>
+              问这一页
             </Button>
           ) : null}
         </View>
@@ -355,27 +363,31 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
       {bookmarksOpen() && bookmarks().length > 0 ? (
         <View class="bg-card border-b border-border px-4 py-2" style={{ gap: 4 }}>
           {bookmarks().slice(0, 12).map((bm) => (
-            <Button
+            <Pressable
               onPress={() => {
                 goToPage(bm.page);
                 bookmarksOpen.set(false);
               }}
-              class="py-1 flex-row items-center justify-between"
+              class="py-1.5 px-2 rounded-md flex-row items-center justify-between"
             >
               <Text class="text-foreground" style={{ fontSize: 12 }}>
                 {bm.title}
               </Text>
-              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+              <Badge size="sm" tone="neutral">
                 {`P.${bm.page}`}
-              </Text>
-            </Button>
+              </Badge>
+            </Pressable>
           ))}
         </View>
       ) : null}
 
       {status() === "loading" ? (
-        <View class="flex-1 items-center justify-center p-8">
-          <Text class="text-muted-foreground" style={{ fontSize: 14 }}>
+        <View
+          class="flex-1 items-center justify-center p-8"
+          style={{ gap: 10 }}
+        >
+          <Spinner tint={colors.primary} />
+          <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
             正在使用 PDFium 原生引擎加载 PDF…
           </Text>
         </View>
@@ -383,11 +395,12 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
         <View
           testID="pdf-error"
           class="flex-1 items-center justify-center p-8"
-          style={{ gap: 8 }}
         >
-          <Text class="text-destructive" style={{ fontSize: 14 }}>
-            {errorMsg() ?? "PDF 加载失败"}
-          </Text>
+          <View style={{ width: "100%", maxWidth: 460 }}>
+            <Alert variant="destructive" icon={IconAlertCircle}>
+              <AlertDescription>{errorMsg() ?? "PDF 加载失败"}</AlertDescription>
+            </Alert>
+          </View>
         </View>
       ) : (
         <Scroll
@@ -423,7 +436,6 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
               />
             ) : null}
 
-            {/* Full-text search normalized highlight overlays */}
             {currentPageHits().map((hit) => (
               <View
                 style={{
@@ -437,7 +449,6 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
               />
             ))}
 
-            {/* Approach A selection rects */}
             {selectionRects().map((rect) => (
               <View
                 style={{

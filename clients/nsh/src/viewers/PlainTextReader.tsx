@@ -1,5 +1,6 @@
 import { Scroll, Text, View, type ScrollRef } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Card, CardContent, Separator } from "shadcn-nsh";
+import { readingFontSize, readingMaxWidth } from "../stores/prefsStore";
 import {
   docRawText,
   docSavedProgress,
@@ -8,7 +9,7 @@ import {
   prevSiblingPath,
   reportReadingProgress,
 } from "../stores/readerStore";
-import { readingFontSize, readingMaxWidth } from "../stores/prefsStore";
+import { IconArrowLeft, IconArrowRight } from "../ui/icons";
 
 export interface PlainTextReaderProps {
   onTextSelected?: (payload: {
@@ -63,8 +64,8 @@ export function PlainTextReader(props: PlainTextReaderProps) {
         });
       }}
       contentStyle={{
-        paddingVertical: 24,
-        paddingHorizontal: 20,
+        paddingVertical: 28,
+        paddingHorizontal: 24,
         alignItems: "center",
       }}
     >
@@ -76,51 +77,56 @@ export function PlainTextReader(props: PlainTextReaderProps) {
           maybeRestore();
         }}
       >
-        <View
-          selectable={true}
-          onSelectionChange={(e) => {
-            if (e.dragging || !e.text.trim()) return;
-            const full = docRawText();
-            const start =
-              typeof e.start === "number" ? e.start : full.indexOf(e.text);
-            if (start >= 0) {
-              props.onTextSelected?.({
-                blockAnchor: "text",
-                text: e.text,
-                startOffset: start,
-                endOffset: start + e.text.length,
-                fullText: full,
-              });
-            }
-          }}
-          class="bg-card border border-border rounded-xl p-5"
-        >
-          <Text
-            testID="plaintext-body"
-            class="text-foreground"
-            style={{
-              fontSize: Math.max(13, readingFontSize() - 1),
-              lineHeight: Math.round(readingFontSize() * 1.65),
-              fontFamily: "monospace",
-            }}
-          >
-            {docRawText()}
-          </Text>
-        </View>
+        <Card>
+          <CardContent style={{ paddingVertical: 18 }}>
+            <View
+              selectable={true}
+              onSelectionChange={(e) => {
+                if (e.dragging || !e.text.trim()) return;
+                const full = docRawText();
+                const start =
+                  typeof e.start === "number" ? e.start : full.indexOf(e.text);
+                if (start >= 0) {
+                  props.onTextSelected?.({
+                    blockAnchor: "text",
+                    text: e.text,
+                    startOffset: start,
+                    endOffset: start + e.text.length,
+                    fullText: full,
+                  });
+                }
+              }}
+            >
+              <Text
+                testID="plaintext-body"
+                class="text-foreground"
+                style={{
+                  fontSize: Math.max(13, readingFontSize() - 1),
+                  lineHeight: Math.round(readingFontSize() * 1.68),
+                  fontFamily: "monospace",
+                }}
+              >
+                {docRawText()}
+              </Text>
+            </View>
+          </CardContent>
+        </Card>
+
+        <Separator />
 
         <View
-          class="flex-row items-center justify-between pt-2"
+          class="flex-row items-center justify-between"
           style={{ gap: 12 }}
         >
           {prevSiblingPath() ? (
             <Button
               testID="btn-prev-chapter"
+              variant="outline"
+              size="sm"
+              icon={IconArrowLeft}
               onPress={() => void openDocument(prevSiblingPath()!)}
-              class="px-3.5 py-2 rounded-lg bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 13 }}>
-                ← 上一篇
-              </Text>
+              上一篇
             </Button>
           ) : (
             <View />
@@ -128,12 +134,12 @@ export function PlainTextReader(props: PlainTextReaderProps) {
           {nextSiblingPath() ? (
             <Button
               testID="btn-next-chapter"
+              variant="outline"
+              size="sm"
+              icon={IconArrowRight}
               onPress={() => void openDocument(nextSiblingPath()!)}
-              class="px-3.5 py-2 rounded-lg bg-card border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 13 }}>
-                下一篇 →
-              </Text>
+              下一篇
             </Button>
           ) : (
             <View />

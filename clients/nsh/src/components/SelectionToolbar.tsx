@@ -1,5 +1,5 @@
 import { Clipboard, Overlay, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Card, IconButton } from "shadcn-nsh";
 import type { AnnotationColor, ProgressKind } from "../../../../src/shared/types";
 import {
   pendingSelection,
@@ -8,6 +8,7 @@ import {
 import { authSession } from "../stores/authStore";
 import { updateHighlightColorPref } from "../stores/prefsStore";
 import { currentDocPath, currentViewerKind } from "../stores/readerStore";
+import { IconCopy, IconSparkles, IconX } from "../ui/icons";
 import type { SelectionTrigger } from "../viewers/MdReader";
 
 const COLORS: readonly { value: AnnotationColor; label: string; hex: string }[] = [
@@ -49,26 +50,28 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
           onPressOutside={() => pendingSelection.set(null)}
           onCancel={() => pendingSelection.set(null)}
         >
-          <View
+          <Card
             testID="selection-toolbar"
-            class="flex-row items-center rounded-xl bg-popover border border-border px-2.5 py-2"
             style={{
+              flexDirection: "row",
+              alignItems: "center",
+              paddingHorizontal: 8,
+              paddingVertical: 6,
               gap: 6,
-              boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
             }}
           >
             <Button
               testID="sel-copy"
+              variant="ghost"
+              size="sm"
+              icon={IconCopy}
               onPress={() => {
                 const sel = pendingSelection();
                 if (sel) void Clipboard.writeText(sel.text);
                 pendingSelection.set(null);
               }}
-              class="px-2.5 py-1 rounded-md bg-secondary"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                复制
-              </Text>
+              复制
             </Button>
 
             {!authSession()?.readOnly ? (
@@ -76,21 +79,23 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
                 {COLORS.map((c) => (
                   <Button
                     testID={`sel-hl-${c.value}`}
+                    variant="secondary"
+                    size="sm"
                     onPress={() => void handleHighlight(c.value)}
-                    class="px-2 py-1 rounded-md bg-secondary flex-row items-center"
-                    style={{ gap: 4 }}
                   >
-                    <View
-                      style={{
-                        width: 10,
-                        height: 10,
-                        borderRadius: 5,
-                        backgroundColor: c.hex,
-                      }}
-                    />
-                    <Text class="text-foreground" style={{ fontSize: 11 }}>
-                      {c.label}
-                    </Text>
+                    <View class="flex-row items-center" style={{ gap: 4 }}>
+                      <View
+                        style={{
+                          width: 9,
+                          height: 9,
+                          borderRadius: 5,
+                          backgroundColor: c.hex,
+                        }}
+                      />
+                      <Text class="text-foreground" style={{ fontSize: 12 }}>
+                        {c.label}
+                      </Text>
+                    </View>
                   </Button>
                 ))}
               </View>
@@ -101,32 +106,27 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
             props.onAskSelection ? (
               <Button
                 testID="sel-ask-ai"
+                size="sm"
+                icon={IconSparkles}
                 onPress={() => {
                   const sel = pendingSelection();
                   pendingSelection.set(null);
                   if (sel) props.onAskSelection?.(sel);
                 }}
-                class="px-2.5 py-1 rounded-md bg-primary"
               >
-                <Text
-                  class="text-primary-foreground"
-                  style={{ fontSize: 12, fontWeight: 600 }}
-                >
-                  问 AI
-                </Text>
+                问 AI
               </Button>
             ) : null}
 
-            <Button
+            <IconButton
               testID="sel-dismiss"
+              accessibilityLabel="关闭选区工具条"
+              variant="ghost"
+              size="sm"
+              icon={IconX}
               onPress={() => pendingSelection.set(null)}
-              class="px-2 py-1 rounded-md"
-            >
-              <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-                ✕
-              </Text>
-            </Button>
-          </View>
+            />
+          </Card>
         </Overlay>
       ) : null}
     </View>

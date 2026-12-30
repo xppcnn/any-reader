@@ -1,5 +1,13 @@
 import { Text, View } from "nsh";
-import { Button } from "nsh/base";
+import {
+  Badge,
+  Button,
+  Icon,
+  SegmentedControl,
+  SegmentedControlItem,
+  Separator,
+} from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import { AnnotationsDrawer } from "../components/AnnotationsDrawer";
 import { AskSheet } from "../components/AskSheet";
 import { SelectionToolbar } from "../components/SelectionToolbar";
@@ -30,17 +38,18 @@ import {
   translationMode,
   translationsByHash,
 } from "../stores/translationStore";
+import {
+  IconBookOpen,
+  IconHighlighter,
+  IconLibrary,
+  IconLink,
+  IconLogOut,
+} from "../ui/icons";
 import { PdfNativeReader } from "../viewers/PdfNativeReader";
 import { AnnotationsScreen } from "./AnnotationsScreen";
 import { BookshelfScreen } from "./BookshelfScreen";
 import { ClipsLibraryScreen } from "./ClipsLibraryScreen";
 import { ReaderScreen } from "./ReaderScreen";
-
-const TABS: readonly { id: PrimaryTab; label: string; testID: string }[] = [
-  { id: "bookshelf", label: "书架", testID: "tab-bookshelf" },
-  { id: "clips", label: "剪藏", testID: "tab-clips" },
-  { id: "annotations", label: "摘录", testID: "tab-annotations" },
-];
 
 export function ShellScreen() {
   void refreshLibrary();
@@ -63,10 +72,10 @@ export function ShellScreen() {
           class="bg-accent border-b border-border px-4 py-2 flex-row items-center justify-between"
         >
           <Text
-            class="text-accent-foreground"
+            class="text-primary"
             style={{ fontSize: 12, fontWeight: 600 }}
           >
-            只读模式（read 令牌）：仅可浏览与阅读，写入/同步/上传已自动禁用
+            只读模式（read 令牌）：仅可浏览与阅读，写入、同步与上传已自动禁用
           </Text>
         </View>
       ) : null}
@@ -78,57 +87,68 @@ export function ShellScreen() {
           style={{ gap: 12 }}
         >
           <View class="flex-row items-center" style={{ gap: 14 }}>
-            <Text
-              class="text-foreground"
-              style={{ fontSize: 17, fontWeight: 700 }}
-            >
-              Any Reader
-            </Text>
+            <View class="flex-row items-center" style={{ gap: 8 }}>
+              <Icon icon={IconBookOpen} size={18} tint={colors.primary} />
+              <Text
+                class="text-foreground"
+                style={{ fontSize: 16, fontWeight: 700 }}
+              >
+                Any Reader
+              </Text>
+            </View>
+
             {isDesktop() ? (
-              <View class="flex-row items-center" style={{ gap: 4 }}>
-                {TABS.map((tab) => (
-                  <Button
-                    testID={tab.testID}
-                    selected={activeRoute() === tab.id}
-                    onPress={() => navigateToTab(tab.id)}
-                    class={
-                      activeRoute() === tab.id
-                        ? "px-3 py-1.5 rounded-lg bg-accent"
-                        : "px-3 py-1.5 rounded-lg"
-                    }
-                  >
-                    <Text
-                      class={
-                        activeRoute() === tab.id
-                          ? "text-accent-foreground"
-                          : "text-muted-foreground"
-                      }
-                      style={{
-                        fontSize: 13,
-                        fontWeight: activeRoute() === tab.id ? 600 : 400,
-                      }}
-                    >
-                      {tab.label}
-                    </Text>
-                  </Button>
-                ))}
-              </View>
+              <SegmentedControl
+                size="sm"
+                value={activeRoute()}
+                onValueChange={(next) => {
+                  if (
+                    next === "bookshelf" ||
+                    next === "clips" ||
+                    next === "annotations"
+                  ) {
+                    navigateToTab(next as PrimaryTab);
+                  }
+                }}
+              >
+                <SegmentedControlItem
+                  testID="tab-bookshelf"
+                  value="bookshelf"
+                  icon={IconLibrary}
+                >
+                  书架
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  testID="tab-clips"
+                  value="clips"
+                  icon={IconLink}
+                >
+                  剪藏
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  testID="tab-annotations"
+                  value="annotations"
+                  icon={IconHighlighter}
+                >
+                  摘录
+                </SegmentedControlItem>
+              </SegmentedControl>
             ) : null}
           </View>
 
           <View class="flex-row items-center" style={{ gap: 8 }}>
-            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
-              {authSession()?.username ?? ""}
-            </Text>
+            <Badge size="sm" tone="neutral">
+              {authSession()?.username ?? "owner"}
+            </Badge>
             <Button
               testID="btn-logout"
-              disabled={authBusy()}
+              variant="outline"
+              size="sm"
+              icon={IconLogOut}
+              pending={authBusy()}
               onPress={() => void handleLogout()}
-              class="px-3 py-1.5 rounded-lg bg-secondary border border-border"
             >
-              <Text class="text-foreground" style={{ fontSize: 12 }}>
-                退出登录
-              </Text>
+              退出登录
             </Button>
           </View>
         </View>
@@ -204,36 +224,49 @@ export function ShellScreen() {
       </View>
 
       {!isDesktop() && activeRoute() !== "reader" ? (
-        <View
-          testID="mobile-tabbar"
-          class="flex-row items-center justify-around bg-card border-t border-border py-2 px-2"
-        >
-          {TABS.map((tab) => (
-            <Button
-              testID={tab.testID}
-              selected={activeRoute() === tab.id}
-              onPress={() => navigateToTab(tab.id)}
-              class={
-                activeRoute() === tab.id
-                  ? "flex-1 items-center py-1.5 rounded-lg bg-accent"
-                  : "flex-1 items-center py-1.5 rounded-lg"
-              }
-            >
-              <Text
-                class={
-                  activeRoute() === tab.id
-                    ? "text-accent-foreground"
-                    : "text-muted-foreground"
+        <View>
+          <Separator />
+          <View
+            testID="mobile-tabbar"
+            class="bg-card px-3 py-2"
+          >
+            <SegmentedControl
+              fill={true}
+              size="sm"
+              value={activeRoute()}
+              onValueChange={(next) => {
+                if (
+                  next === "bookshelf" ||
+                  next === "clips" ||
+                  next === "annotations"
+                ) {
+                  navigateToTab(next as PrimaryTab);
                 }
-                style={{
-                  fontSize: 13,
-                  fontWeight: activeRoute() === tab.id ? 600 : 400,
-                }}
+              }}
+            >
+              <SegmentedControlItem
+                testID="tab-bookshelf"
+                value="bookshelf"
+                icon={IconLibrary}
               >
-                {tab.label}
-              </Text>
-            </Button>
-          ))}
+                书架
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                testID="tab-clips"
+                value="clips"
+                icon={IconLink}
+              >
+                剪藏
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                testID="tab-annotations"
+                value="annotations"
+                icon={IconHighlighter}
+              >
+                摘录
+              </SegmentedControlItem>
+            </SegmentedControl>
+          </View>
         </View>
       ) : null}
 

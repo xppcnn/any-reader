@@ -1,5 +1,6 @@
 import { Scroll, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { Badge, Icon, Pressable } from "shadcn-nsh";
+import { colors } from "shadcn-nsh/theme";
 import {
   expandedFolders,
   progressByPath,
@@ -7,6 +8,15 @@ import {
   treeCache,
 } from "../stores/libraryStore";
 import { currentDocPath, openDocument } from "../stores/readerStore";
+import {
+  IconChevronDown,
+  IconChevronRight,
+  IconFileImage,
+  IconFilePdf,
+  IconFileText,
+  IconFolder,
+  IconFolderOpen,
+} from "../ui/icons";
 import { isProgressStarted, progressPercent } from "../utils/progress";
 import { viewerKindFor } from "../utils/viewerKind";
 
@@ -38,25 +48,29 @@ function TreeBranch(props: TreeBranchProps) {
             const isOpen = () => Boolean(expandedFolders()[folder.path]);
             return (
               <View>
-                <Button
+                <Pressable
                   testID={`tree-folder-${folder.path}`}
                   onPress={() => toggleFolderExpand(folder.path)}
-                  class="w-full flex-row items-center rounded-md py-1.5 px-2 hover:bg-secondary"
+                  class="w-full flex-row items-center rounded-md py-1.5 px-2"
                   style={{ paddingLeft: props.depth * 14 + 8, gap: 6 }}
                 >
-                  <Text
-                    class="text-muted-foreground"
-                    style={{ fontSize: 11, width: 12 }}
-                  >
-                    {isOpen() ? "▾" : "▸"}
-                  </Text>
+                  <Icon
+                    icon={isOpen() ? IconChevronDown : IconChevronRight}
+                    size={13}
+                    tint={colors.mutedForeground}
+                  />
+                  <Icon
+                    icon={isOpen() ? IconFolderOpen : IconFolder}
+                    size={14}
+                    tint={colors.primary}
+                  />
                   <Text
                     class="text-foreground flex-1"
                     style={{ fontSize: 13, fontWeight: 500 }}
                   >
                     {folder.name}
                   </Text>
-                </Button>
+                </Pressable>
                 {isOpen() ? (
                   <TreeBranch
                     prefix={folder.path}
@@ -72,19 +86,16 @@ function TreeBranch(props: TreeBranchProps) {
             const active = () => currentDocPath() === file.path;
             const entry = () => progressByPath()[file.path];
             const kind = viewerKindFor(file.path);
-            const icon =
+            const fileIcon =
               kind === "pdf"
-                ? "📕"
+                ? IconFilePdf
                 : kind === "image"
-                  ? "🖼"
-                  : kind === "markdown"
-                    ? "📄"
-                    : "📝";
+                  ? IconFileImage
+                  : IconFileText;
 
             return (
-              <Button
+              <Pressable
                 testID={`tree-file-${file.path}`}
-                selected={active()}
                 onPress={() => {
                   props.onSelectFile?.();
                   void openDocument(file.path);
@@ -92,32 +103,36 @@ function TreeBranch(props: TreeBranchProps) {
                 class={
                   active()
                     ? "w-full flex-row items-center justify-between rounded-md py-1.5 px-2 bg-accent"
-                    : "w-full flex-row items-center justify-between rounded-md py-1.5 px-2 hover:bg-secondary"
+                    : "w-full flex-row items-center justify-between rounded-md py-1.5 px-2"
                 }
-                style={{ paddingLeft: props.depth * 14 + 14, gap: 6 }}
+                style={{ paddingLeft: props.depth * 14 + 20, gap: 6 }}
               >
-                <Text
-                  class={
-                    active()
-                      ? "text-accent-foreground flex-1"
-                      : "text-foreground flex-1"
-                  }
-                  style={{
-                    fontSize: 13,
-                    fontWeight: active() ? 600 : 400,
-                  }}
-                >
-                  {`${icon} ${file.name}`}
-                </Text>
-                {entry() && isProgressStarted(entry()!) ? (
+                <View class="flex-row items-center flex-1" style={{ gap: 6 }}>
+                  <Icon
+                    icon={fileIcon}
+                    size={14}
+                    tint={active() ? colors.primary : colors.mutedForeground}
+                  />
                   <Text
-                    class="text-muted-foreground"
-                    style={{ fontSize: 11 }}
+                    class={
+                      active()
+                        ? "text-primary flex-1"
+                        : "text-foreground flex-1"
+                    }
+                    style={{
+                      fontSize: 13,
+                      fontWeight: active() ? 600 : 400,
+                    }}
                   >
-                    {`${progressPercent(entry()!)}%`}
+                    {file.name}
                   </Text>
+                </View>
+                {entry() && isProgressStarted(entry()!) ? (
+                  <Badge size="sm" tone={active() ? "info" : "neutral"}>
+                    {`${progressPercent(entry()!)}%`}
+                  </Badge>
                 ) : null}
-              </Button>
+              </Pressable>
             );
           })}
         </View>
@@ -132,15 +147,12 @@ export interface SidebarTreeProps {
 
 export function SidebarTree(props: SidebarTreeProps) {
   return (
-    <Scroll
-      class="flex-1"
-      contentStyle={{ padding: 10, gap: 4 }}
-    >
+    <Scroll class="flex-1" contentStyle={{ padding: 10, gap: 6 }}>
       <Text
         class="text-muted-foreground px-2 pb-1"
         style={{ fontSize: 11, fontWeight: 600 }}
       >
-        目录树
+        书库目录
       </Text>
       <TreeBranch prefix="" depth={0} onSelectFile={props.onSelectFile} />
     </Scroll>
