@@ -13,8 +13,10 @@ import {
   computeAnchorFromMetrics,
   folderMetaLabel,
   folderProgress,
+  parsePdfPageAnchor,
   progressPercent,
   resolveAnchorIndex,
+  resolveTargetBlockIndex,
 } from "../src/utils/progress";
 
 describe("two-level Markdown AST parser & Web anchor/hash parity", () => {
@@ -259,5 +261,62 @@ describe("progress and imageLoader utilities", () => {
       bookName: "读书笔记",
       singleFile: false,
     });
+  });
+
+  test("resolveTargetBlockIndex calibrates drifted Web block anchors via quote, assetKey, and PDF page", () => {
+    const blocks = [
+      { anchor: "h:intro", plainText: "布局与间距", kind: "heading" },
+      { anchor: "block-1", plainText: "16px 是个很好的起点。", kind: "paragraph" },
+      { anchor: "block-2", plainText: "先留白再收紧。", kind: "paragraph" },
+      { anchor: "block-3", plainText: "", kind: "image", src: "images/grid.png" },
+      { anchor: "block-4", plainText: "放下“一切都必须等比缩放”的执念。", kind: "paragraph" },
+      { anchor: "block-5", plainText: "", kind: "mermaid", hash: "mmd_abc" },
+      { anchor: "block-6", plainText: "重复段落：16px 是个很好的起点。", kind: "paragraph" },
+    ];
+
+    // Exact heading jump without quote
+    expect(resolveTargetBlockIndex(blocks, { anchor: "h:intro" })).toBe(0);
+
+    // Drifted Web blockAnchor (Web recorded block-2, NSH has quote at block-4)
+    expect(
+      resolveTargetBlockIndex(blocks, {
+        anchor: "block-2",
+        quote: "放下“一切都必须等比缩放”的执念",
+      }),
+    ).toBe(4);
+
+    // Duplicate quote picks the match closest to numeric block anchor
+    expect(
+      resolveTargetBlockIndex(blocks, {
+        anchor: "block-5",
+        quote: "16px 是个很好的起点",
+      }),
+    ).toBe(6);
+
+    // Normalized whitespace match
+    expect(
+      resolveTargetBlockIndex(blocks, {
+        anchor: "block-99",
+        quote: "放下“一切都必须等比缩放”的执念。",
+      }),
+    ).toBe(4);
+
+    // Image & Mermaid assetKey matches
+    expect(
+      resolveTargetBlockIndex(blocks, {
+        anchor: "block-1",
+        assetKey: "images/grid.png",
+      }),
+    ).toBe(3);
+    expect(
+      resolveTargetBlockIndex(blocks, {
+        assetKey: "mmd_abc",
+      }),
+    ).toBe(5);
+
+    // PDF page anchor parser
+    expect(parsePdfPageAnchor("page-7")).toBe(7);
+    expect(parsePdfPageAnchor("", "page-12")).toBe(12);
+    expect(parsePdfPageAnchor("block-3")).toBeNull();
   });
 });

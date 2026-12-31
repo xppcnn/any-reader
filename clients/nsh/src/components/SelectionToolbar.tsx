@@ -4,6 +4,7 @@ import type { AnnotationColor, ProgressKind } from "../../../../src/shared/types
 import {
   pendingSelection,
   saveTextHighlight,
+  setPendingSelectionImmediate,
 } from "../stores/annotationsStore";
 import { authSession } from "../stores/authStore";
 import { updateHighlightColorPref } from "../stores/prefsStore";
@@ -22,23 +23,35 @@ export interface SelectionToolbarProps {
 }
 
 export function SelectionToolbar(props: SelectionToolbarProps) {
+  const dismissSelection = () => {
+    const sel = pendingSelection();
+    setPendingSelectionImmediate(null);
+    sel?.clearSelection?.();
+  };
+
   const handleHighlight = async (color: AnnotationColor) => {
     const sel = pendingSelection();
     const docPath = currentDocPath();
     if (!sel || !docPath) return;
+    setPendingSelectionImmediate(null);
+    sel.clearSelection?.();
     const vk = currentViewerKind();
     const docKind: ProgressKind =
       vk === "pdf" ? "pdf" : vk === "text" ? "text" : "markdown";
     void updateHighlightColorPref(color);
-    await saveTextHighlight({
-      docPath,
-      docKind,
-      blockAnchor: sel.blockAnchor,
-      fullText: sel.fullText,
-      startOffset: sel.startOffset,
-      endOffset: sel.endOffset,
-      color,
-    });
+    try {
+      await saveTextHighlight({
+        docPath,
+        docKind,
+        blockAnchor: sel.blockAnchor,
+        fullText: sel.fullText,
+        startOffset: sel.startOffset,
+        endOffset: sel.endOffset,
+        color,
+      });
+    } catch {
+      // Non-fatal network failure
+    }
   };
 
   return (
@@ -47,17 +60,19 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
         <Overlay
           anchor={pendingSelection()!.pageBounds}
           placement="top"
-          onPressOutside={() => pendingSelection.set(null)}
-          onCancel={() => pendingSelection.set(null)}
+          offset={10}
+          margin={12}
+          onCancel={dismissSelection}
         >
           <Card
             testID="selection-toolbar"
+            class="rounded-xl"
             style={{
               flexDirection: "row",
               alignItems: "center",
               paddingHorizontal: 8,
               paddingVertical: 6,
-              gap: 6,
+              gap: 4,
             }}
           >
             <Button
@@ -68,7 +83,7 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
               onPress={() => {
                 const sel = pendingSelection();
                 if (sel) void Clipboard.writeText(sel.text);
-                pendingSelection.set(null);
+                dismissSelection();
               }}
             >
               复制
@@ -110,7 +125,7 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
                 icon={IconSparkles}
                 onPress={() => {
                   const sel = pendingSelection();
-                  pendingSelection.set(null);
+                  dismissSelection();
                   if (sel) props.onAskSelection?.(sel);
                 }}
               >
@@ -124,7 +139,7 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
               variant="ghost"
               size="sm"
               icon={IconX}
-              onPress={() => pendingSelection.set(null)}
+              onPress={dismissSelection}
             />
           </Card>
         </Overlay>

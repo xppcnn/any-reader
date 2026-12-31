@@ -29,6 +29,14 @@ import {
 } from "./libraryStore";
 import { navigateToReader } from "./navStore";
 
+import type { BlockJumpTarget } from "../utils/progress";
+
+export interface DocJumpTarget extends BlockJumpTarget {
+  seq: number;
+}
+
+let jumpSeq = 0;
+
 export const currentDocPath = signal<string | null>(null);
 export const currentViewerKind = computed<ViewerKind>(() => {
   const path = currentDocPath();
@@ -41,8 +49,26 @@ export const docRawText = signal<string>("");
 export const docParsedMd = signal<ParsedMarkdown | null>(null);
 export const docImageUri = signal<string | null>(null);
 export const docSavedProgress = signal<ProgressEntry | null>(null);
+export const docJumpTarget = signal<DocJumpTarget | null>(null);
 export const docJumpTargetAnchor = signal<string | null>(null);
 export const docFromOfflineCache = signal<boolean>(false);
+
+export function requestDocJump(target: BlockJumpTarget): void {
+  jumpSeq += 1;
+  docJumpTarget.set({
+    seq: jumpSeq,
+    anchor: target.anchor,
+    quote: target.quote,
+    assetKey: target.assetKey,
+    startOffset: target.startOffset,
+  });
+  docJumpTargetAnchor.set(target.anchor ?? null);
+}
+
+export function clearDocJump(): void {
+  docJumpTarget.set(null);
+  docJumpTargetAnchor.set(null);
+}
 
 let activeAbort: AbortController | null = null;
 let progressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -151,7 +177,12 @@ export function reportReadingProgress(measurement: {
 
 export async function openDocument(
   path: string,
-  options: { targetAnchor?: string } = {},
+  options: {
+    targetAnchor?: string;
+    targetQuote?: string;
+    targetAssetKey?: string;
+    targetStartOffset?: number;
+  } = {},
 ): Promise<void> {
   const session = authSession();
   if (!session) return;
@@ -171,7 +202,21 @@ export async function openDocument(
   docImageUri.set(null);
   docSavedProgress.set(null);
   docFromOfflineCache.set(false);
-  docJumpTargetAnchor.set(options.targetAnchor ?? null);
+  if (
+    options.targetAnchor ||
+    options.targetQuote ||
+    options.targetAssetKey ||
+    typeof options.targetStartOffset === "number"
+  ) {
+    requestDocJump({
+      anchor: options.targetAnchor,
+      quote: options.targetQuote,
+      assetKey: options.targetAssetKey,
+      startOffset: options.targetStartOffset,
+    });
+  } else {
+    clearDocJump();
+  }
   pendingSelection.set(null);
   resetTranslationState();
   resetAskState();
@@ -258,6 +303,7 @@ export function resetReaderState(): void {
   docParsedMd.set(null);
   docImageUri.set(null);
   docSavedProgress.set(null);
+  clearDocJump();
   docError.set(null);
   docLoading.set(false);
   resetTranslationState();

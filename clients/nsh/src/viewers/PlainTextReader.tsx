@@ -1,7 +1,9 @@
-import { Scroll, Text, View, type ScrollRef } from "nsh";
+import { effect, Scroll, Text, View, type ScrollRef, type ViewRef } from "nsh";
 import { Button, Separator } from "shadcn-nsh";
 import { readingFontSize, readingMaxWidth } from "../stores/prefsStore";
 import {
+  currentDocPath,
+  docJumpTarget,
   docRawText,
   docSavedProgress,
   nextSiblingPath,
@@ -10,32 +12,71 @@ import {
   reportReadingProgress,
 } from "../stores/readerStore";
 import { IconArrowLeft, IconArrowRight } from "../ui/icons";
+import type { SelectionTrigger } from "./MdReader";
 
 export interface PlainTextReaderProps {
-  onTextSelected?: (payload: {
-    blockAnchor: string;
-    text: string;
-    startOffset: number;
-    endOffset: number;
-    fullText: string;
-  }) => void;
+  onTextSelected?: (payload: SelectionTrigger | null) => void;
+  onSelectionCleared?: () => void;
 }
 
 export function PlainTextReader(props: PlainTextReaderProps) {
   let scrollRef: ScrollRef | null = null;
+  let selectableRef: ViewRef | null = null;
   let contentHeight = 1;
   let viewportHeight = 600;
-  let restored = false;
+  let restoredDocPath: string | null = null;
+  let lastHandledJumpSeq = 0;
+
+  const maybeApplyJump = (): boolean => {
+    const jump = docJumpTarget();
+    const raw = docRawText();
+    if (!jump || jump.seq === lastHandledJumpSeq || !scrollRef || !raw) {
+      return false;
+    }
+    const maxScroll = Math.max(0, contentHeight - viewportHeight);
+    if (maxScroll <= 0) return false;
+
+    let offset = -1;
+    if (jump.quote) {
+      offset = raw.indexOf(jump.quote);
+    }
+    if (offset < 0 && typeof jump.startOffset === "number" && jump.startOffset >= 0) {
+      offset = Math.min(raw.length, jump.startOffset);
+    }
+    if (offset < 0) return false;
+
+    lastHandledJumpSeq = jump.seq;
+    restoredDocPath = currentDocPath();
+    const ratio = Math.min(1, Math.max(0, offset / Math.max(1, raw.length)));
+    scrollRef.scrollTo({ y: Math.max(0, ratio * maxScroll - 24), animated: false });
+    return true;
+  };
 
   const maybeRestore = () => {
-    if (restored || !scrollRef) return;
+    if (maybeApplyJump()) return;
+    const path = currentDocPath();
+    if (!path || restoredDocPath === path || !scrollRef) return;
     const saved = docSavedProgress();
     const maxScroll = Math.max(0, contentHeight - viewportHeight);
-    if (saved && saved.kind === "text" && saved.fraction > 0 && maxScroll > 0) {
-      restored = true;
+    if (
+      saved &&
+      saved.path === path &&
+      saved.kind === "text" &&
+      saved.fraction > 0 &&
+      maxScroll > 0
+    ) {
+      restoredDocPath = path;
       scrollRef.scrollTo({ y: saved.fraction * maxScroll, animated: false });
     }
   };
+
+  effect(() => {
+    void currentDocPath();
+    void docRawText();
+    void docJumpTarget();
+    void docSavedProgress();
+    maybeRestore();
+  });
 
   return (
     <Scroll
@@ -78,9 +119,20 @@ export function PlainTextReader(props: PlainTextReaderProps) {
         }}
       >
         <View
+          ref={(node) => {
+            selectableRef = node;
+          }}
           selectable={true}
+          contextMenu={[]}
           onSelectionChange={(e) => {
-            if (e.dragging || !e.text.trim()) return;
+            if (e.dragging) {
+              props.onTextSelected?.(null);
+              return;
+            }
+            if (!e.text.trim()) {
+              props.onSelectionCleared?.();
+              return;
+            }
             const full = docRawText();
             const start =
               typeof e.start === "number" ? e.start : full.indexOf(e.text);
@@ -91,6 +143,8 @@ export function PlainTextReader(props: PlainTextReaderProps) {
                 startOffset: start,
                 endOffset: start + e.text.length,
                 fullText: full,
+                pageBounds: e.pageBounds,
+                clearSelection: () => selectableRef?.clearSelection(),
               });
             }
           }}

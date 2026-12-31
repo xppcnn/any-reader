@@ -1,4 +1,6 @@
 import {
+  computed,
+  effect,
   openUrl,
   Scroll,
   signal,
@@ -6,6 +8,7 @@ import {
   View,
   type Bounds,
   type ScrollRef,
+  type ViewRef,
 } from "nsh";
 import {
   Badge,
@@ -40,13 +43,14 @@ import type {
 import { readingFontSize, readingMaxWidth } from "../stores/prefsStore";
 import {
   currentDocPath,
-  docJumpTargetAnchor,
+  docJumpTarget,
   docParsedMd,
   docSavedProgress,
   nextSiblingPath,
   openDocument,
   prevSiblingPath,
   reportReadingProgress,
+  requestDocJump,
 } from "../stores/readerStore";
 import {
   IconArrowLeft,
@@ -56,6 +60,7 @@ import {
 import {
   computeAnchorFromMetrics,
   resolveAnchorIndex,
+  resolveTargetBlockIndex,
   type BlockMetric,
 } from "../utils/progress";
 import { viewerKindFor } from "../utils/viewerKind";
@@ -67,13 +72,15 @@ export interface SelectionTrigger {
   endOffset: number;
   fullText: string;
   pageBounds?: Bounds;
+  clearSelection?: () => void;
 }
 
 export interface MdReaderProps {
   renderTranslation?: (segment: AstTranslatableSegment) => unknown;
   shouldHideOriginal?: (segment: AstTranslatableSegment) => boolean;
   annotationsByAnchor?: () => Record<string, Annotation[]>;
-  onSelection?: (sel: SelectionTrigger) => void;
+  onSelection?: (sel: SelectionTrigger | null) => void;
+  onSelectionCleared?: () => void;
   onAskImage?: (assetKey: string, dataUri: string | null) => void;
   onAskMermaid?: (source: string, hash: string) => void;
 }
@@ -88,7 +95,7 @@ function handleLinkHref(href: string): void {
   const trimmed = href.trim();
   if (!trimmed) return;
   if (trimmed.startsWith("#")) {
-    docJumpTargetAnchor.set(`h:${trimmed.slice(1)}`);
+    requestDocJump({ anchor: `h:${trimmed.slice(1)}` });
     return;
   }
   if (isExternalUrl(trimmed)) {
@@ -145,47 +152,8 @@ function RenderInlineRun(props: {
   lineHeight: number;
   fontWeight?: number;
   plainText: string;
-  annotations?: Annotation[];
+  annotations?: () => Annotation[] | undefined;
 }) {
-  const spans = buildHighlightSpans(props.plainText, props.annotations);
-
-  if (spans.length > 0) {
-    const pieces: Array<{ text: string; bg?: string }> = [];
-    let cursor = 0;
-    for (const sp of spans) {
-      if (sp.start > cursor) {
-        pieces.push({ text: props.plainText.slice(cursor, sp.start) });
-      }
-      const segStart = Math.max(cursor, sp.start);
-      if (sp.end > segStart) {
-        pieces.push({
-          text: props.plainText.slice(segStart, sp.end),
-          bg: HIGHLIGHT_BG[sp.color],
-        });
-        cursor = sp.end;
-      }
-    }
-    if (cursor < props.plainText.length) {
-      pieces.push({ text: props.plainText.slice(cursor) });
-    }
-    return (
-      <Text
-        class="text-foreground"
-        style={{
-          fontSize: props.fontSize,
-          lineHeight: props.lineHeight,
-          fontWeight: props.fontWeight ?? 400,
-        }}
-      >
-        {pieces.map((p) => (
-          <Text style={p.bg ? { backgroundColor: p.bg } : undefined}>
-            {p.text}
-          </Text>
-        ))}
-      </Text>
-    );
-  }
-
   return (
     <Text
       class="text-foreground"
@@ -195,60 +163,92 @@ function RenderInlineRun(props: {
         fontWeight: props.fontWeight ?? 400,
       }}
     >
-      {props.inlines.map((node) => {
-        switch (node.type) {
-          case "text":
-            return <Text>{node.text}</Text>;
-          case "bold":
-            return <Text style={{ fontWeight: 700 }}>{node.text}</Text>;
-          case "italic":
-            return <Text style={{ fontStyle: "italic" }}>{node.text}</Text>;
-          case "strike":
-            return (
-              <Text style={{ textDecorationLine: "line-through" }}>
-                {node.text}
-              </Text>
-            );
-          case "code":
-            return (
-              <Text
-                class="bg-muted text-foreground"
-                style={{
-                  fontFamily: "monospace",
-                  fontSize: Math.max(12, props.fontSize - 2),
-                }}
-              >
-                {` ${node.text} `}
-              </Text>
-            );
-          case "math":
-            return (
-              <Text
-                class="bg-muted text-primary"
-                style={{
-                  fontFamily: "monospace",
-                  fontSize: Math.max(12, props.fontSize - 1),
-                }}
-              >
-                {`$${node.text}$`}
-              </Text>
-            );
-          case "link":
-            return (
-              <Text
-                class="text-primary"
-                style={{ textDecorationLine: "underline" }}
-                onPress={() => handleLinkHref(node.href)}
-              >
-                {node.text}
-              </Text>
-            );
-          case "image":
-            return (
-              <Text class="text-muted-foreground">{`[图: ${node.alt || node.src}]`}</Text>
-            );
+      {(() => {
+        const spans = buildHighlightSpans(
+          props.plainText,
+          props.annotations?.(),
+        );
+        if (spans.length > 0) {
+          const pieces: Array<{ text: string; bg?: string }> = [];
+          let cursor = 0;
+          for (const sp of spans) {
+            if (sp.start > cursor) {
+              pieces.push({ text: props.plainText.slice(cursor, sp.start) });
+            }
+            const segStart = Math.max(cursor, sp.start);
+            if (sp.end > segStart) {
+              pieces.push({
+                text: props.plainText.slice(segStart, sp.end),
+                bg: HIGHLIGHT_BG[sp.color],
+              });
+              cursor = sp.end;
+            }
+          }
+          if (cursor < props.plainText.length) {
+            pieces.push({ text: props.plainText.slice(cursor) });
+          }
+          return pieces.map((p) => (
+            <Text style={p.bg ? { backgroundColor: p.bg } : undefined}>
+              {p.text}
+            </Text>
+          ));
         }
-      })}
+
+        return props.inlines.map((node) => {
+          switch (node.type) {
+            case "text":
+              return <Text>{node.text}</Text>;
+            case "bold":
+              return <Text style={{ fontWeight: 700 }}>{node.text}</Text>;
+            case "italic":
+              return <Text style={{ fontStyle: "italic" }}>{node.text}</Text>;
+            case "strike":
+              return (
+                <Text style={{ textDecorationLine: "line-through" }}>
+                  {node.text}
+                </Text>
+              );
+            case "code":
+              return (
+                <Text
+                  class="bg-muted text-foreground"
+                  style={{
+                    fontFamily: "monospace",
+                    fontSize: Math.max(12, props.fontSize - 2),
+                  }}
+                >
+                  {` ${node.text} `}
+                </Text>
+              );
+            case "math":
+              return (
+                <Text
+                  class="bg-muted text-primary"
+                  style={{
+                    fontFamily: "monospace",
+                    fontSize: Math.max(12, props.fontSize - 1),
+                  }}
+                >
+                  {`$${node.text}$`}
+                </Text>
+              );
+            case "link":
+              return (
+                <Text
+                  class="text-primary"
+                  style={{ textDecorationLine: "underline" }}
+                  onPress={() => handleLinkHref(node.href)}
+                >
+                  {node.text}
+                </Text>
+              );
+            case "image":
+              return (
+                <Text class="text-muted-foreground">{`[图: ${node.alt || node.src}]`}</Text>
+              );
+          }
+        });
+      })()}
     </Text>
   );
 }
@@ -313,63 +313,244 @@ function MermaidBlockView(props: {
 
 export function MdReader(props: MdReaderProps) {
   let scrollRef: ScrollRef | null = null;
+  let contentViewRef: ViewRef | null = null;
   let viewportHeight = 680;
+  let contentTopOffset = 28;
+  let layoutDocPath: string | null = null;
   let restoredDocPath: string | null = null;
+  let lastHandledJumpSeq = 0;
+  let programmaticScrollUntil = 0;
+  let jumpSettleTimer: ReturnType<typeof setTimeout> | null = null;
   const blockLayouts = new Map<string, { top: number; height: number }>();
 
-  const estimateYForIndex = (blocks: MdBlock[], targetIndex: number): number => {
-    let y = 0;
-    for (let i = 0; i < targetIndex && i < blocks.length; i += 1) {
-      const b = blocks[i]!;
-      const measured = blockLayouts.get(b.anchor);
-      y += measured ? measured.height + 14 : 56;
+  let activeJump: {
+    seq: number;
+    docPath: string;
+    targetAnchor: string;
+    hasMeasuredHit: boolean;
+    adjustments: number;
+    lastAppliedTop: number | null;
+    expiresAt: number;
+  } | null = null;
+
+  let pendingRestore: {
+    docPath: string;
+    targetAnchor: string;
+    fraction: number;
+    expiresAt: number;
+  } | null = null;
+
+  const cancelActiveNavigation = () => {
+    activeJump = null;
+    pendingRestore = null;
+    if (jumpSettleTimer !== null) {
+      clearTimeout(jumpSettleTimer);
+      jumpSettleTimer = null;
     }
-    return y;
   };
 
-  const scrollToAnchor = (anchor: string, fallbackIndex = 0) => {
-    const parsed = docParsedMd();
-    if (!parsed || !scrollRef) return;
-    const idx = resolveAnchorIndex(parsed.blocks, {
-      anchor,
-      index: fallbackIndex,
-    });
-    if (idx < 0) return;
-    const block = parsed.blocks[idx]!;
-    const measured = blockLayouts.get(block.anchor);
-    const y = measured ? measured.top : estimateYForIndex(parsed.blocks, idx);
-    scrollRef.scrollTo({ y: Math.max(0, y - 16), animated: false });
+  const resolvedAnnotationsByAnchor = computed<Record<string, Annotation[]>>(
+    () => {
+      const rawMap = props.annotationsByAnchor?.() ?? {};
+      const parsed = docParsedMd();
+      if (!parsed || parsed.blocks.length === 0) return rawMap;
+
+      const out: Record<string, Annotation[]> = {};
+      for (const list of Object.values(rawMap)) {
+        for (const ann of list) {
+          const idx = resolveTargetBlockIndex(parsed.blocks, {
+            anchor: ann.blockAnchor || undefined,
+            quote: ann.quote || undefined,
+            assetKey: ann.assetKey || undefined,
+          });
+          const targetAnchor =
+            idx >= 0
+              ? parsed.blocks[idx]!.anchor
+              : ann.blockAnchor || "block-0";
+          const bucket = out[targetAnchor];
+          if (bucket) bucket.push(ann);
+          else out[targetAnchor] = [ann];
+        }
+      }
+      return out;
+    },
+  );
+
+  const resetLayoutsForDoc = (docPath: string | null) => {
+    if (layoutDocPath === docPath) return;
+    layoutDocPath = docPath;
+    blockLayouts.clear();
+    restoredDocPath = null;
+    cancelActiveNavigation();
   };
 
-  const maybeRestoreProgress = () => {
+  const scrollToMeasuredY = (y: number) => {
+    if (!scrollRef) return;
+    const clampedY = Math.max(0, y);
+    programmaticScrollUntil = Date.now() + 200;
+    scrollRef.scrollTo({ y: clampedY, animated: false });
+  };
+
+  const applyActiveJump = () => {
+    if (!activeJump || !scrollRef) return;
+    if (activeJump.docPath !== currentDocPath()) {
+      cancelActiveNavigation();
+      return;
+    }
+    const now = Date.now();
+    if (
+      activeJump.hasMeasuredHit &&
+      (now > activeJump.expiresAt || activeJump.adjustments >= 3)
+    ) {
+      cancelActiveNavigation();
+      return;
+    }
+    const measured = blockLayouts.get(activeJump.targetAnchor);
+    if (!measured) return;
+
+    const targetY = Math.max(0, contentTopOffset + measured.top - 24);
+    if (!activeJump.hasMeasuredHit) {
+      // First measured hit: land on the exact target paragraph immediately.
+      activeJump.lastAppliedTop = targetY;
+      activeJump.hasMeasuredHit = true;
+      activeJump.expiresAt = now + 1200;
+      scrollToMeasuredY(targetY);
+      return;
+    }
+
+    // Subsequent image/translation height shifts above target: coalesce into
+    // at most a couple of quiet adjustments instead of bouncing on every image.
+    if (
+      activeJump.lastAppliedTop !== null &&
+      Math.abs(targetY - activeJump.lastAppliedTop) < 12
+    ) {
+      return;
+    }
+    if (jumpSettleTimer !== null) {
+      clearTimeout(jumpSettleTimer);
+    }
+    const jumpRef = activeJump;
+    jumpSettleTimer = setTimeout(() => {
+      jumpSettleTimer = null;
+      if (activeJump !== jumpRef || !scrollRef) return;
+      if (activeJump.docPath !== currentDocPath()) {
+        cancelActiveNavigation();
+        return;
+      }
+      const latest = blockLayouts.get(activeJump.targetAnchor);
+      if (!latest) return;
+      const latestY = Math.max(0, contentTopOffset + latest.top - 24);
+      if (
+        activeJump.lastAppliedTop === null ||
+        Math.abs(latestY - activeJump.lastAppliedTop) >= 12
+      ) {
+        activeJump.lastAppliedTop = latestY;
+        activeJump.adjustments += 1;
+        scrollToMeasuredY(latestY);
+      }
+      if (activeJump.adjustments >= 3 || Date.now() > activeJump.expiresAt) {
+        cancelActiveNavigation();
+      }
+    }, 120);
+  };
+
+  const applyPendingRestore = () => {
+    if (!pendingRestore || !scrollRef || activeJump) return;
+    if (pendingRestore.docPath !== currentDocPath()) {
+      pendingRestore = null;
+      return;
+    }
+    if (Date.now() > pendingRestore.expiresAt) {
+      pendingRestore = null;
+      return;
+    }
+    const measured = blockLayouts.get(pendingRestore.targetAnchor);
+    if (!measured) return;
+
+    const targetY = Math.max(
+      0,
+      contentTopOffset + measured.top + measured.height * pendingRestore.fraction - 24,
+    );
+    restoredDocPath = pendingRestore.docPath;
+    pendingRestore = null;
+    scrollToMeasuredY(targetY);
+  };
+
+  const armPendingNavigation = () => {
     const docPath = currentDocPath();
-    const parsed = docParsedMd();
-    const saved = docSavedProgress();
-    if (!docPath || !parsed || !scrollRef) return;
+    resetLayoutsForDoc(docPath);
 
-    const jumpAnchor = docJumpTargetAnchor();
-    if (jumpAnchor) {
-      docJumpTargetAnchor.set(null);
-      scrollToAnchor(jumpAnchor, 0);
-      restoredDocPath = docPath;
+    const parsed = docParsedMd();
+    if (!docPath || !parsed || parsed.blocks.length === 0) return;
+
+    const jump = docJumpTarget();
+    if (jump && jump.seq !== lastHandledJumpSeq) {
+      const idx = resolveTargetBlockIndex(parsed.blocks, jump);
+      if (idx >= 0) {
+        const block = parsed.blocks[idx]!;
+        lastHandledJumpSeq = jump.seq;
+        restoredDocPath = docPath;
+        cancelActiveNavigation();
+        activeJump = {
+          seq: jump.seq,
+          docPath,
+          targetAnchor: block.anchor,
+          hasMeasuredHit: false,
+          adjustments: 0,
+          lastAppliedTop: null,
+          expiresAt: Date.now() + 2500,
+        };
+        applyActiveJump();
+        return;
+      }
+    }
+
+    if (activeJump && activeJump.docPath === docPath) {
+      applyActiveJump();
       return;
     }
 
     if (restoredDocPath === docPath) return;
+    const saved = docSavedProgress();
     if (saved && saved.path === docPath && saved.kind === "markdown") {
-      restoredDocPath = docPath;
-      scrollToAnchor(saved.anchor, saved.index);
+      const idx = resolveAnchorIndex(parsed.blocks, {
+        anchor: saved.anchor,
+        index: saved.index,
+      });
+      if (idx >= 0) {
+        const block = parsed.blocks[idx]!;
+        pendingRestore = {
+          docPath,
+          targetAnchor: block.anchor,
+          fraction: Math.min(1, Math.max(0, saved.fraction || 0)),
+          expiresAt: Date.now() + 2500,
+        };
+        applyPendingRestore();
+      }
     }
   };
 
+  effect(() => {
+    void currentDocPath();
+    void docParsedMd();
+    void docJumpTarget();
+    void docSavedProgress();
+    armPendingNavigation();
+  });
+
   const handleScroll = (offsetY: number) => {
+    const now = Date.now();
+    if (now < programmaticScrollUntil) return;
+    if (activeJump?.hasMeasuredHit) {
+      cancelActiveNavigation();
+    }
     const parsed = docParsedMd();
     if (!parsed || parsed.blocks.length === 0) return;
     const metrics: BlockMetric[] = [];
-    let cursorY = 0;
+    let cursorY = contentTopOffset;
     for (const block of parsed.blocks) {
       const m = blockLayouts.get(block.anchor);
-      const top = m ? m.top : cursorY;
+      const top = m ? contentTopOffset + m.top : cursorY;
       const height = m ? Math.max(1, m.height) : 48;
       metrics.push({ anchor: block.anchor, top, height });
       cursorY = top + height + 14;
@@ -395,7 +576,14 @@ export function MdReader(props: MdReaderProps) {
       dragging: boolean;
     },
   ) => {
-    if (e.dragging || !e.text.trim()) return;
+    if (e.dragging) {
+      props.onSelection?.(null);
+      return;
+    }
+    if (!e.text.trim()) {
+      props.onSelectionCleared?.();
+      return;
+    }
     const start =
       typeof e.start === "number" ? e.start : fullText.indexOf(e.text);
     if (start < 0) return;
@@ -406,20 +594,22 @@ export function MdReader(props: MdReaderProps) {
       endOffset: start + e.text.length,
       fullText,
       pageBounds: e.pageBounds,
+      clearSelection: () => contentViewRef?.clearSelection(),
     });
   };
 
   const renderBlock = (block: MdBlock) => {
     const baseSize = readingFontSize();
     const baseLine = Math.round(baseSize * 1.74);
-    const anns = () => props.annotationsByAnchor?.()[block.anchor];
+    const anns = () => resolvedAnnotationsByAnchor()[block.anchor];
 
     const recordLayout = (e: { bounds: Bounds }) => {
       blockLayouts.set(block.anchor, {
         top: e.bounds.origin.y,
         height: Math.max(1, e.bounds.size.height),
       });
-      maybeRestoreProgress();
+      applyActiveJump();
+      applyPendingRestore();
     };
 
     switch (block.kind) {
@@ -437,6 +627,7 @@ export function MdReader(props: MdReaderProps) {
             {!hideOrig() ? (
               <View
                 selectable={true}
+                contextMenu={[]}
                 onSelectionChange={(e) =>
                   handleBlockSelection(block.anchor, block.plainText, e)
                 }
@@ -447,7 +638,7 @@ export function MdReader(props: MdReaderProps) {
                   lineHeight={Math.round(hSize * 1.38)}
                   fontWeight={700}
                   plainText={block.plainText}
-                  annotations={anns()}
+                  annotations={anns}
                 />
               </View>
             ) : null}
@@ -481,6 +672,7 @@ export function MdReader(props: MdReaderProps) {
             {!hideOrig() && hasVisibleText ? (
               <View
                 selectable={true}
+                contextMenu={[]}
                 onSelectionChange={(e) =>
                   handleBlockSelection(block.anchor, block.plainText, e)
                 }
@@ -490,7 +682,7 @@ export function MdReader(props: MdReaderProps) {
                   fontSize={baseSize}
                   lineHeight={baseLine}
                   plainText={block.plainText}
-                  annotations={anns()}
+                  annotations={anns}
                 />
               </View>
             ) : null}
@@ -580,6 +772,7 @@ export function MdReader(props: MdReaderProps) {
                     {!hideOrig() ? (
                       <View
                         selectable={true}
+                        contextMenu={[]}
                         onSelectionChange={(e) =>
                           handleBlockSelection(block.anchor, para.plainText, e)
                         }
@@ -589,7 +782,7 @@ export function MdReader(props: MdReaderProps) {
                           fontSize={baseSize}
                           lineHeight={baseLine}
                           plainText={para.plainText}
-                          annotations={anns()}
+                          annotations={anns}
                         />
                       </View>
                     ) : null}
@@ -639,6 +832,7 @@ export function MdReader(props: MdReaderProps) {
                     {!hideOrig() ? (
                       <View
                         selectable={true}
+                        contextMenu={[]}
                         onSelectionChange={(e) =>
                           handleBlockSelection(block.anchor, item.plainText, e)
                         }
@@ -648,7 +842,7 @@ export function MdReader(props: MdReaderProps) {
                           fontSize={baseSize}
                           lineHeight={baseLine}
                           plainText={item.plainText}
-                          annotations={anns()}
+                          annotations={anns}
                         />
                       </View>
                     ) : null}
@@ -784,14 +978,19 @@ export function MdReader(props: MdReaderProps) {
     <Scroll
       ref={(node) => {
         scrollRef = node;
-        maybeRestoreProgress();
+        applyActiveJump();
+        applyPendingRestore();
       }}
       testID="md-reader-scroll"
       class="flex-1 bg-background"
       scrollEventThrottle={120}
       onLayout={(e) => {
         viewportHeight = Math.max(1, e.bounds.size.height);
-        maybeRestoreProgress();
+        applyActiveJump();
+        applyPendingRestore();
+      }}
+      onScrollDragStart={() => {
+        cancelActiveNavigation();
       }}
       onScroll={(e) => handleScroll(e.offset.y)}
       contentStyle={{
@@ -800,7 +999,20 @@ export function MdReader(props: MdReaderProps) {
         alignItems: "center",
       }}
     >
-      <View class="w-full" style={{ maxWidth: readingMaxWidth(), gap: 14 }}>
+      <View
+        ref={(node) => {
+          contentViewRef = node;
+        }}
+        class="w-full"
+        style={{ maxWidth: readingMaxWidth(), gap: 14 }}
+        onLayout={(e) => {
+          if (Number.isFinite(e.bounds.origin.y)) {
+            contentTopOffset = Math.max(0, e.bounds.origin.y);
+            applyActiveJump();
+            applyPendingRestore();
+          }
+        }}
+      >
         {docParsedMd()?.frontmatter ? (
           <Card testID="md-frontmatter">
             <CardHeader>

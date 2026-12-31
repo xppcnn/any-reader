@@ -21,6 +21,34 @@ export const globalAnnotationsError = signal<string | null>(null);
 export const globalAnnotationsQuery = signal<string>("");
 export const pendingSelection = signal<SelectionTrigger | null>(null);
 
+let pendingClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Immediately sets or clears the active text selection, cancelling any deferred clear. */
+export function setPendingSelectionImmediate(sel: SelectionTrigger | null): void {
+  if (pendingClearTimer !== null) {
+    clearTimeout(pendingClearTimer);
+    pendingClearTimer = null;
+  }
+  pendingSelection.set(sel);
+}
+
+/**
+ * Defers clearing `pendingSelection` briefly on empty `onSelectionChange("")`
+ * so Android touch-down on a `<SelectionToolbar>` Overlay button (which clears
+ * the underlying native selection before `ACTION_UP` triggers `onPress`) still
+ * delivers the button press reliably.
+ */
+export function scheduleClearPendingSelection(delayMs = 220): void {
+  if (!pendingSelection()) return;
+  if (pendingClearTimer !== null) {
+    clearTimeout(pendingClearTimer);
+  }
+  pendingClearTimer = setTimeout(() => {
+    pendingClearTimer = null;
+    pendingSelection.set(null);
+  }, delayMs);
+}
+
 export const docAnnotationsByAnchor = computed<Record<string, Annotation[]>>(
   () => {
     const map: Record<string, Annotation[]> = {};

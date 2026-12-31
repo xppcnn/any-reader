@@ -1,4 +1,4 @@
-import { Image, openUrl, resource, signal, Text, View } from "nsh";
+import { Image, openUrl, resource, signal, Text, View, windowSize } from "nsh";
 import { Button, Spinner } from "shadcn-nsh";
 import { colors } from "shadcn-nsh/theme";
 import { HttpError } from "../services/http";
@@ -7,6 +7,7 @@ import {
   resolveImageSource,
 } from "../services/imageLoader";
 import { authSession } from "../stores/authStore";
+import { readingMaxWidth } from "../stores/prefsStore";
 import {
   IconExternalLink,
   IconRefreshCw,
@@ -51,12 +52,29 @@ function formatLoadError(
   };
 }
 
+const imageNaturalSizeCache = new Map<
+  string,
+  { width: number; height: number }
+>();
+
 export function AuthImage(props: AuthImageProps) {
   const resolved = resolveImageSource(props.src, props.docPath);
+  const sizeCacheKey =
+    resolved?.kind === "r2"
+      ? `r2:${resolved.key}`
+      : resolved?.kind === "direct"
+        ? `direct:${resolved.uri}`
+        : null;
   const retryTick = signal(0);
   const nativeError = signal<string | null>(null);
-  const naturalSize = signal<{ width: number; height: number } | null>(null);
-  const containerWidth = signal<number>(680);
+  const naturalSize = signal<{ width: number; height: number } | null>(
+    sizeCacheKey ? (imageNaturalSizeCache.get(sizeCacheKey) ?? null) : null,
+  );
+  const initialWidth = Math.max(
+    120,
+    Math.min(windowSize().width - 48, readingMaxWidth()),
+  );
+  const containerWidth = signal<number>(initialWidth);
 
   const loadedUri = resource(
     () => {
@@ -116,7 +134,7 @@ export function AuthImage(props: AuthImageProps) {
     const maxH = props.maxHeight ?? 520;
     const nat = naturalSize();
     if (!nat || nat.width <= 0 || nat.height <= 0) {
-      return { width: maxW, height: Math.min(maxH, 280) };
+      return { width: maxW, height: Math.min(maxH, 240) };
     }
     // Never upscale past natural pixel width; shrink proportionally to fit both maxW and maxH
     const scale = Math.min(1, maxW / nat.width, maxH / nat.height);
@@ -138,15 +156,22 @@ export function AuthImage(props: AuthImageProps) {
       class="w-full items-center"
       style={{ gap: 6, paddingVertical: 4 }}
       onLayout={(e) => {
-        if (e.bounds.size.width > 0) {
+        if (
+          e.bounds.size.width > 0 &&
+          Math.abs(e.bounds.size.width - containerWidth()) >= 2
+        ) {
           containerWidth.set(e.bounds.size.width);
         }
       }}
     >
       {loadedUri.loading() && !loadedUri() ? (
         <View
-          class="w-full rounded-lg bg-muted py-8 items-center justify-center"
-          style={{ gap: 8 }}
+          class="rounded-lg bg-muted items-center justify-center"
+          style={{
+            width: imageFrame().width,
+            height: imageFrame().height,
+            gap: 8,
+          }}
         >
           <Spinner tint={colors.mutedForeground} />
           <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
@@ -186,7 +211,18 @@ export function AuthImage(props: AuthImageProps) {
           onLoad={(e) => {
             nativeError.set(null);
             if (e.size.width > 0 && e.size.height > 0) {
-              naturalSize.set({ width: e.size.width, height: e.size.height });
+              const nextSize = { width: e.size.width, height: e.size.height };
+              if (sizeCacheKey) {
+                imageNaturalSizeCache.set(sizeCacheKey, nextSize);
+              }
+              const prev = naturalSize();
+              if (
+                !prev ||
+                prev.width !== nextSize.width ||
+                prev.height !== nextSize.height
+              ) {
+                naturalSize.set(nextSize);
+              }
             }
           }}
           onError={(e) => {

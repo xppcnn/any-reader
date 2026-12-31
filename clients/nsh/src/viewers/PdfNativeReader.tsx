@@ -38,9 +38,11 @@ import {
 import { authSession } from "../stores/authStore";
 import {
   currentDocPath,
+  docJumpTarget,
   docSavedProgress,
   reportReadingProgress,
 } from "../stores/readerStore";
+import { parsePdfPageAnchor } from "../utils/progress";
 import {
   IconAlertCircle,
   IconArrowLeft,
@@ -157,9 +159,14 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
       pageCount.set(info.page_count);
       bookmarks.set(info.bookmarks);
 
+      const jump = docJumpTarget();
+      const jumpPage = jump
+        ? parsePdfPageAnchor(jump.anchor, jump.assetKey)
+        : null;
       const savedProg = docSavedProgress();
-      const startPage =
-        savedProg && savedProg.path === docPath && savedProg.kind === "pdf"
+      const startPage = jumpPage
+        ? Math.min(info.page_count, Math.max(1, jumpPage))
+        : savedProg && savedProg.path === docPath && savedProg.kind === "pdf"
           ? Math.min(info.page_count, Math.max(1, savedProg.index))
           : 1;
 
@@ -191,6 +198,22 @@ export function PdfNativeReader(props: PdfNativeReaderProps) {
     currentPage.set(clamped);
     renderCurrentPage(pdfPath, clamped, zoomPercent());
   };
+
+  let lastHandledPdfJumpSeq = 0;
+  effect(() => {
+    const jump = docJumpTarget();
+    const total = pageCount();
+    const pdfPath = localPdfPath();
+    if (!jump || jump.seq === lastHandledPdfJumpSeq || !pdfPath || total <= 0) {
+      return;
+    }
+    const targetPage = parsePdfPageAnchor(jump.anchor, jump.assetKey);
+    if (!targetPage) return;
+    lastHandledPdfJumpSeq = jump.seq;
+    queueMicrotask(() => {
+      goToPage(targetPage);
+    });
+  });
 
   const runSearch = () => {
     const pdfPath = localPdfPath();

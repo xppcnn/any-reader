@@ -23,7 +23,7 @@ import {
 } from "../stores/annotationsStore";
 import { authSession } from "../stores/authStore";
 import { annotationsDrawerOpen, isDesktop } from "../stores/navStore";
-import { docJumpTargetAnchor } from "../stores/readerStore";
+import { requestDocJump } from "../stores/readerStore";
 import {
   IconCopy,
   IconEdit,
@@ -61,12 +61,22 @@ function AnnotationItemCard(props: { annotation: Annotation }) {
             </Text>
           </View>
           <View class="flex-row items-center" style={{ gap: 4 }}>
-            {props.annotation.blockAnchor ? (
+            {props.annotation.blockAnchor ||
+            props.annotation.quote ||
+            props.annotation.assetKey ? (
               <Button
                 variant="ghost"
                 size="sm"
                 onPress={() => {
-                  docJumpTargetAnchor.set(props.annotation.blockAnchor);
+                  requestDocJump({
+                    anchor: props.annotation.blockAnchor || undefined,
+                    quote: props.annotation.quote || undefined,
+                    assetKey: props.annotation.assetKey || undefined,
+                    startOffset:
+                      props.annotation.targetType === "text"
+                        ? props.annotation.startOffset
+                        : undefined,
+                  });
                   annotationsDrawerOpen.set(false);
                 }}
               >

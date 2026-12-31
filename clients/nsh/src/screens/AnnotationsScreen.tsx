@@ -185,6 +185,12 @@ export function AnnotationsScreen() {
                         onPress={() =>
                           void openDocument(ann.docPath, {
                             targetAnchor: ann.blockAnchor || undefined,
+                            targetQuote: ann.quote || undefined,
+                            targetAssetKey: ann.assetKey || undefined,
+                            targetStartOffset:
+                              ann.targetType === "text"
+                                ? ann.startOffset
+                                : undefined,
                           })
                         }
                       >

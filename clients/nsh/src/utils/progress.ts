@@ -56,6 +56,137 @@ export function resolveAnchorIndex(
   return Math.min(blocks.length - 1, Math.max(0, entry.index));
 }
 
+export interface BlockJumpTarget {
+  anchor?: string;
+  quote?: string;
+  assetKey?: string;
+  startOffset?: number;
+}
+
+export interface SearchableBlock {
+  anchor: string;
+  plainText: string;
+  kind?: string;
+  src?: string;
+  hash?: string;
+}
+
+function normalizeMatchText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export function parseNumericBlockIndex(anchor?: string): number | null {
+  if (!anchor) return null;
+  const m = /^block-(\d+)$/.exec(anchor.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function parsePdfPageAnchor(anchor?: string, assetKey?: string): number | null {
+  for (const raw of [anchor, assetKey]) {
+    if (!raw) continue;
+    const m = /^page-(\d+)$/.exec(raw.trim());
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n >= 1) return n;
+    }
+  }
+  return null;
+}
+
+function blockMatchesQuote(
+  plainText: string,
+  rawQuote: string,
+): "exact" | "normalized" | "prefix" | null {
+  if (!plainText || !rawQuote) return null;
+  if (plainText.includes(rawQuote)) return "exact";
+  const normBlock = normalizeMatchText(plainText);
+  const normQuote = normalizeMatchText(rawQuote);
+  if (!normQuote) return null;
+  if (normBlock.includes(normQuote)) return "normalized";
+  if (normQuote.length >= 16) {
+    const prefix = normQuote.slice(0, 24);
+    if (normBlock.includes(prefix)) return "prefix";
+  }
+  return null;
+}
+
+/**
+ * Resolves an annotation or TOC jump target to the exact block index.
+ *
+ * When jumping from an annotation (especially one created on Web where `block-N`
+ * numbering can differ slightly from NSH's parser), verifies that the block at
+ * `anchor` actually contains `quote`; if not, searches all blocks for the quote
+ * and picks the match closest to the numeric block index.
+ */
+export function resolveTargetBlockIndex(
+  blocks: SearchableBlock[],
+  target: BlockJumpTarget,
+): number {
+  if (blocks.length === 0) return -1;
+
+  const anchor = target.anchor?.trim() ?? "";
+  const quote = target.quote?.trim() ?? "";
+  const assetKey = target.assetKey?.trim() ?? "";
+
+  const exactIdx = anchor
+    ? blocks.findIndex((block) => block.anchor === anchor)
+    : -1;
+
+  // 1. Exact anchor match: accept immediately only if there is no quote/assetKey
+  //    to cross-check, or if the anchored block actually matches them.
+  if (exactIdx >= 0) {
+    const candidate = blocks[exactIdx]!;
+    const assetMatches =
+      !assetKey ||
+      (candidate.kind === "image" && candidate.src === assetKey) ||
+      (candidate.kind === "mermaid" && candidate.hash === assetKey);
+    const quoteMatches = !quote || Boolean(blockMatchesQuote(candidate.plainText, quote));
+    if (quoteMatches && assetMatches) {
+      return exactIdx;
+    }
+  }
+
+  // 2. Quote-based calibration across all blocks (handles Web <-> NSH block-index drift).
+  if (quote) {
+    const referenceIdx =
+      exactIdx >= 0 ? exactIdx : (parseNumericBlockIndex(anchor) ?? 0);
+    const tierOrder = { exact: 0, normalized: 1, prefix: 2 } as const;
+    let bestIdx = -1;
+    let bestTier = 99;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < blocks.length; i += 1) {
+      const match = blockMatchesQuote(blocks[i]!.plainText, quote);
+      if (!match) continue;
+      const tier = tierOrder[match];
+      const dist = Math.abs(i - referenceIdx);
+      if (tier < bestTier || (tier === bestTier && dist < bestDist)) {
+        bestTier = tier;
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) return bestIdx;
+  }
+
+  // 3. Asset match for image / mermaid annotations.
+  if (assetKey) {
+    const assetIdx = blocks.findIndex(
+      (b) =>
+        (b.kind === "image" && b.src === assetKey) ||
+        (b.kind === "mermaid" && b.hash === assetKey),
+    );
+    if (assetIdx >= 0) return assetIdx;
+  }
+
+  // 4. Fallback to exact anchor or clamped numeric index.
+  if (exactIdx >= 0) return exactIdx;
+  const fallbackIdx = parseNumericBlockIndex(anchor) ?? 0;
+  return Math.min(blocks.length - 1, Math.max(0, fallbackIdx));
+}
+
 export function progressPercent(
   entry: Pick<ProgressEntry, "kind" | "index" | "fraction" | "total">,
 ): number {

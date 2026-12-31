@@ -37,11 +37,11 @@ import {
   currentViewerKind,
   docError,
   docFromOfflineCache,
-  docJumpTargetAnchor,
   docLoading,
   docParsedMd,
   flushPendingProgress,
   openDocument,
+  requestDocJump,
 } from "../stores/readerStore";
 import {
   IconAlertCircle,
@@ -65,7 +65,8 @@ export interface ReaderScreenProps {
   renderTranslationSegment?: (segment: any) => unknown;
   shouldHideOriginal?: (segment: any) => boolean;
   annotationsByAnchor?: () => Record<string, any[]>;
-  onTextSelection?: (sel: SelectionTrigger) => void;
+  onTextSelection?: (sel: SelectionTrigger | null) => void;
+  onTextSelectionCleared?: () => void;
   onAskImage?: (assetKey: string, dataUri: string | null) => void;
   onAskMermaid?: (source: string, hash: string) => void;
   renderPdfViewer?: () => unknown;
@@ -91,7 +92,7 @@ function TocContent(props: { onJump?: () => void }) {
           <Pressable
             testID={`toc-item-${item.id}`}
             onPress={() => {
-              docJumpTargetAnchor.set(item.anchor);
+              requestDocJump({ anchor: item.anchor });
               props.onJump?.();
             }}
             class="w-full py-1.5 px-2 rounded-md"
@@ -406,12 +407,14 @@ export function ReaderScreen(props: ReaderScreenProps) {
               shouldHideOriginal={props.shouldHideOriginal}
               annotationsByAnchor={props.annotationsByAnchor}
               onSelection={props.onTextSelection}
+              onSelectionCleared={props.onTextSelectionCleared}
               onAskImage={props.onAskImage}
               onAskMermaid={props.onAskMermaid}
             />
           ) : currentViewerKind() === "text" ? (
             <PlainTextReader
               onTextSelected={(sel) => props.onTextSelection?.(sel)}
+              onSelectionCleared={props.onTextSelectionCleared}
             />
           ) : currentViewerKind() === "image" ? (
             <ImageReader />

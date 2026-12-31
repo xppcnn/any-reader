@@ -29,8 +29,9 @@ import {
 import { UploadSheet } from "../components/UploadSheet";
 import {
   docAnnotationsByAnchor,
-  pendingSelection,
   resetAnnotationsState,
+  scheduleClearPendingSelection,
+  setPendingSelectionImmediate,
 } from "../stores/annotationsStore";
 import { openAskWithContext, resetAskState } from "../stores/askStore";
 import { authBusy, authSession, logout } from "../stores/authStore";
@@ -185,7 +186,8 @@ export function ShellScreen() {
           Boolean(translationsByHash()[seg.hash])
         }
         annotationsByAnchor={() => docAnnotationsByAnchor()}
-        onTextSelection={(sel) => pendingSelection.set(sel)}
+        onTextSelection={(sel) => setPendingSelectionImmediate(sel)}
+        onTextSelectionCleared={() => scheduleClearPendingSelection(220)}
         onAskImage={(assetKey, dataUri) =>
           openAskWithContext({
             targetType: "image",
@@ -203,7 +205,7 @@ export function ShellScreen() {
         }
         renderPdfViewer={() => (
           <PdfNativeReader
-            onSelection={(sel) => pendingSelection.set(sel)}
+            onSelection={(sel) => setPendingSelectionImmediate(sel)}
             onAskPdfPage={(pageNum, jpegDataUrl) =>
               openAskWithContext({
                 targetType: "pdf_page",
@@ -412,7 +414,6 @@ export function ShellScreen() {
               <TabBar
                 testID="mobile-tabbar"
                 class="bg-card"
-                style={{ height: 64 }}
                 selectedIndex={selectedTabIndex()}
                 hidden={activeRoute() === "reader"}
                 onChange={({ index }) => {
